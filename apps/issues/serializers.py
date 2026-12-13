@@ -1,7 +1,7 @@
 
 from rest_framework import serializers
 
-from .models import Issue, IssueComment
+from .models import Issue, IssueComment, IssueFlag
 
 
 class IssueSerializer(serializers.ModelSerializer):
@@ -57,4 +57,22 @@ class IssueCommentSerializer(serializers.ModelSerializer):
             'user',
             'created_at',
             'updated_at',
+        ]
+class IssueFlagSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IssueFlag
+        fields = [
+            'id',
+            'issue',
+            'user',
+            'reason',
+            'status',
+            'created_at',
+        ]
+        read_only_fields = [
+            'id',
+            'issue',
+            'user',
+            'status',
+            'created_at',
         ]
