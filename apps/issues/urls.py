@@ -12,6 +12,7 @@ from .views import (
     IssueFlagCreateView,
     IssueSubscriptionCreateView,
     IssueSubscriptionDeleteView,
+    IssueNotificationListView,
 )
 
 urlpatterns = [
@@ -42,6 +43,11 @@ urlpatterns = [
         '<int:pk>/unsubscribe/',
         IssueSubscriptionDeleteView.as_view(),
         name='issue-unsubscribe'
+    ),
+    path(
+        'notifications/',
+        IssueNotificationListView.as_view(),
+        name='issue-notification-list'
     ),
 
     path('<int:pk>/vote/', IssueVoteView.as_view(), name='issue-vote'),

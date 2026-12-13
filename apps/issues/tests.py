@@ -8,7 +8,7 @@ from rest_framework.test import APITestCase
 from apps.accounts.models import Role, User
 from apps.categories.models import Category
 from apps.geography.models import District, Municipality, Ward
-from apps.issues.models import Issue, IssueVote, IssueComment, IssueFlag, IssueSubscription
+from apps.issues.models import Issue, IssueVote, IssueComment, IssueFlag, IssueSubscription, IssueNotification
 
 
 class IssueCreationTests(APITestCase):
@@ -1620,5 +1620,105 @@ class IssueCreationTests(APITestCase):
             status.HTTP_404_NOT_FOUND
         )
 
+
+    def test_registered_user_can_view_own_notifications(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        notification = IssueNotification.objects.create(
+            issue=issue,
+            recipient=self.user,
+            message="Your issue status has been updated.",
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.get(
+            reverse("issue-notification-list")
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data["results"]), 1)
+        self.assertEqual(
+            response.data["results"][0]["id"],
+            notification.id
+        )
+        self.assertEqual(
+            response.data["results"][0]["message"],
+            "Your issue status has been updated."
+        )
+
+    def test_user_cannot_view_another_users_notifications(self):
+        another_user = User.objects.create_user(
+            username="anotheruser",
+            email="anotheruser@example.com",
+            password="TestPassword123!",
+            full_name="Another User",
+            role=self.registered_role,
+        )
+
+        issue = Issue.objects.create(
+            user=another_user,
+            category=self.category,
+            ward=self.ward,
+            title="Another User Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        IssueNotification.objects.create(
+            issue=issue,
+            recipient=another_user,
+            message="This notification belongs to another user.",
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.get(
+            reverse("issue-notification-list")
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data["results"]), 0)
+
+    def test_user_with_no_notifications_receives_empty_list(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.get(
+            reverse("issue-notification-list")
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data["results"]), 0)
+
+    def test_guest_cannot_view_notifications(self):
+        response = self.client.get(
+            reverse("issue-notification-list")
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED
+        )
+
+    def test_municipality_staff_cannot_view_notifications(self):
+        self.client.force_authenticate(user=self.staff_user)
+
+        response = self.client.get(
+            reverse("issue-notification-list")
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
 
 

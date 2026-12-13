@@ -12,12 +12,14 @@ from .models import (
     IssueComment,
     IssueFlag,
     IssueSubscription,
+    IssueNotification,
 )
 from .serializers import (
     IssueSerializer,
     IssueCommentSerializer,
     IssueFlagSerializer,
     IssueSubscriptionSerializer,
+    IssueNotificationSerializer,
 )
 from .permissions import IsRegisteredUser
 
@@ -258,3 +260,11 @@ class IssueSubscriptionDeleteView(generics.DestroyAPIView):
         except IssueSubscription.DoesNotExist:
             from rest_framework.exceptions import NotFound
             raise NotFound("You are not subscribed to this issue.")
+class IssueNotificationListView(generics.ListAPIView):
+    serializer_class = IssueNotificationSerializer
+    permission_classes = [IsRegisteredUser]
+
+    def get_queryset(self):
+        return IssueNotification.objects.filter(
+            recipient=self.request.user
+        ).order_by('-created_at')
