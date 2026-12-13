@@ -6,8 +6,19 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
 
-from .models import Issue, IssueVote, IssueComment, IssueFlag
-from .serializers import IssueSerializer, IssueCommentSerializer, IssueFlagSerializer
+from .models import (
+    Issue,
+    IssueVote,
+    IssueComment,
+    IssueFlag,
+    IssueSubscription,
+)
+from .serializers import (
+    IssueSerializer,
+    IssueCommentSerializer,
+    IssueFlagSerializer,
+    IssueSubscriptionSerializer,
+)
 from .permissions import IsRegisteredUser
 
 
@@ -180,6 +191,8 @@ class IssueCommentDetailView(generics.RetrieveUpdateDestroyAPIView):
         return IssueComment.objects.filter(
             user=self.request.user
         )
+
+
 class IssueFlagCreateView(generics.CreateAPIView):
     serializer_class = IssueFlagSerializer
     permission_classes = [IsRegisteredUser]
@@ -204,3 +217,44 @@ class IssueFlagCreateView(generics.CreateAPIView):
             issue=issue,
             user=self.request.user
         )
+
+
+class IssueSubscriptionCreateView(generics.CreateAPIView):
+    serializer_class = IssueSubscriptionSerializer
+    permission_classes = [IsRegisteredUser]
+
+    def perform_create(self, serializer):
+        try:
+            issue = Issue.objects.get(pk=self.kwargs['pk'])
+        except Issue.DoesNotExist:
+            from rest_framework.exceptions import NotFound
+            raise NotFound("Issue not found.")
+
+        if IssueSubscription.objects.filter(
+            issue=issue,
+            user=self.request.user
+        ).exists():
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError(
+                {"detail": "You have already subscribed to this issue."}
+            )
+
+        serializer.save(
+            issue=issue,
+            user=self.request.user
+        )
+
+
+class IssueSubscriptionDeleteView(generics.DestroyAPIView):
+    serializer_class = IssueSubscriptionSerializer
+    permission_classes = [IsRegisteredUser]
+
+    def get_object(self):
+        try:
+            return IssueSubscription.objects.get(
+                issue_id=self.kwargs['pk'],
+                user=self.request.user
+            )
+        except IssueSubscription.DoesNotExist:
+            from rest_framework.exceptions import NotFound
+            raise NotFound("You are not subscribed to this issue.")

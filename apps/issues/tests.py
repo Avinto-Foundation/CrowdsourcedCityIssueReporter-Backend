@@ -8,7 +8,7 @@ from rest_framework.test import APITestCase
 from apps.accounts.models import Role, User
 from apps.categories.models import Category
 from apps.geography.models import District, Municipality, Ward
-from apps.issues.models import Issue, IssueVote, IssueComment, IssueFlag
+from apps.issues.models import Issue, IssueVote, IssueComment, IssueFlag, IssueSubscription
 
 
 class IssueCreationTests(APITestCase):
@@ -1455,5 +1455,170 @@ class IssueCreationTests(APITestCase):
         flag = IssueFlag.objects.get(issue=issue, user=self.user)
 
         self.assertEqual(flag.status, "Pending")
+
+
+    def test_registered_user_can_subscribe_to_issue(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse("issue-subscribe", kwargs={"pk": issue.id}),
+            format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(
+            IssueSubscription.objects.filter(
+                issue=issue,
+                user=self.user
+            ).exists()
+        )
+
+    def test_user_cannot_subscribe_to_same_issue_twice(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        IssueSubscription.objects.create(
+            issue=issue,
+            user=self.user
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse("issue-subscribe", kwargs={"pk": issue.id}),
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_guest_cannot_subscribe_to_issue(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        response = self.client.post(
+            reverse("issue-subscribe", kwargs={"pk": issue.id}),
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED
+        )
+
+    def test_municipality_staff_cannot_subscribe_to_issue(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.client.force_authenticate(user=self.staff_user)
+
+        response = self.client.post(
+            reverse("issue-subscribe", kwargs={"pk": issue.id}),
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_cannot_subscribe_to_nonexistent_issue(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse("issue-subscribe", kwargs={"pk": 99999}),
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+    def test_registered_user_can_unsubscribe_from_issue(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        IssueSubscription.objects.create(
+            issue=issue,
+            user=self.user
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.delete(
+            reverse("issue-unsubscribe", kwargs={"pk": issue.id})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            IssueSubscription.objects.filter(
+                issue=issue,
+                user=self.user
+            ).exists()
+        )
+
+    def test_user_cannot_unsubscribe_if_not_subscribed(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.delete(
+            reverse("issue-unsubscribe", kwargs={"pk": issue.id})
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
 
 

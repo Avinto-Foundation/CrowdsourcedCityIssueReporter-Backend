@@ -142,3 +142,26 @@ class IssueFlag(models.Model):
 
     def __str__(self):
         return f"{self.user} flagged {self.issue}"
+class IssueSubscription(models.Model):
+    issue = models.ForeignKey(
+        Issue,
+        on_delete=models.CASCADE,
+        related_name='subscriptions'
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='issue_subscriptions'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['issue', 'user'],
+                name='unique_issue_user_subscription'
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user} subscribed to {self.issue}"
