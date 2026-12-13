@@ -107,3 +107,38 @@ class IssueComment(models.Model):
 
     def __str__(self):
         return f"Comment by {self.user} on {self.issue}"
+class IssueFlag(models.Model):
+    STATUS_CHOICES = [
+        ('Pending', 'Pending'),
+        ('Reviewed', 'Reviewed'),
+        ('Dismissed', 'Dismissed'),
+    ]
+
+    issue = models.ForeignKey(
+        Issue,
+        on_delete=models.CASCADE,
+        related_name='flags'
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='issue_flags'
+    )
+    reason = models.TextField()
+    status = models.CharField(
+        max_length=10,
+        choices=STATUS_CHOICES,
+        default='Pending'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['issue', 'user'],
+                name='unique_issue_user_flag'
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user} flagged {self.issue}"

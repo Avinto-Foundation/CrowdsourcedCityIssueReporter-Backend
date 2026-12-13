@@ -6,8 +6,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
 
-from .models import Issue, IssueVote, IssueComment
-from .serializers import IssueSerializer, IssueCommentSerializer
+from .models import Issue, IssueVote, IssueComment, IssueFlag
+from .serializers import IssueSerializer, IssueCommentSerializer, IssueFlagSerializer
 from .permissions import IsRegisteredUser
 
 
@@ -178,5 +178,29 @@ class IssueCommentDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def get_queryset(self):
         return IssueComment.objects.filter(
+            user=self.request.user
+        )
+class IssueFlagCreateView(generics.CreateAPIView):
+    serializer_class = IssueFlagSerializer
+    permission_classes = [IsRegisteredUser]
+
+    def perform_create(self, serializer):
+        try:
+            issue = Issue.objects.get(pk=self.kwargs['pk'])
+        except Issue.DoesNotExist:
+            from rest_framework.exceptions import NotFound
+            raise NotFound("Issue not found.")
+
+        if IssueFlag.objects.filter(
+            issue=issue,
+            user=self.request.user
+        ).exists():
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError(
+                {"detail": "You have already flagged this issue."}
+            )
+
+        serializer.save(
+            issue=issue,
             user=self.request.user
         )

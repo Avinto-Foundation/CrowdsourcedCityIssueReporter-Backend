@@ -8,7 +8,7 @@ from rest_framework.test import APITestCase
 from apps.accounts.models import Role, User
 from apps.categories.models import Category
 from apps.geography.models import District, Municipality, Ward
-from apps.issues.models import Issue, IssueVote, IssueComment
+from apps.issues.models import Issue, IssueVote, IssueComment, IssueFlag
 
 
 class IssueCreationTests(APITestCase):
@@ -1278,3 +1278,182 @@ class IssueCreationTests(APITestCase):
         self.assertTrue(
             IssueComment.objects.filter(pk=comment.id).exists()
         )
+
+    def test_registered_user_can_flag_issue(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse("issue-flag", kwargs={"pk": issue.id}),
+            {"reason": "This issue contains misleading information."},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        self.assertTrue(
+            IssueFlag.objects.filter(
+                issue=issue,
+                user=self.user,
+                reason="This issue contains misleading information.",
+                status="Pending"
+            ).exists()
+        )
+
+    def test_user_cannot_flag_same_issue_twice(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        IssueFlag.objects.create(
+            issue=issue,
+            user=self.user,
+            reason="First flag"
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse("issue-flag", kwargs={"pk": issue.id}),
+            {"reason": "Second flag"},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_guest_cannot_flag_issue(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        response = self.client.post(
+            reverse("issue-flag", kwargs={"pk": issue.id}),
+            {"reason": "Inappropriate content"},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED
+        )
+
+    def test_municipality_staff_cannot_flag_issue(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.client.force_authenticate(user=self.staff_user)
+
+        response = self.client.post(
+            reverse("issue-flag", kwargs={"pk": issue.id}),
+            {"reason": "Inappropriate content"},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+    def test_cannot_flag_nonexistent_issue(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse("issue-flag", kwargs={"pk": 99999}),
+            {"reason": "Inappropriate content"},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+    def test_cannot_flag_issue_without_reason(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse("issue-flag", kwargs={"pk": issue.id}),
+            {},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_user_cannot_set_flag_status(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse("issue-flag", kwargs={"pk": issue.id}),
+            {
+                "reason": "Inappropriate content",
+                "status": "Dismissed"
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        flag = IssueFlag.objects.get(issue=issue, user=self.user)
+
+        self.assertEqual(flag.status, "Pending")
+
+

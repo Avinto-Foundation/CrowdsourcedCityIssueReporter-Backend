@@ -9,6 +9,7 @@ from .views import (
     IssueRemoveVoteView,
     IssueCommentListCreateView,
     IssueCommentDetailView,
+    IssueFlagCreateView,
 )
 
 urlpatterns = [
@@ -20,6 +21,11 @@ urlpatterns = [
         IssueCommentListCreateView.as_view(),
         name='issue-comment-list-create'
     ),
+    path(
+         '<int:pk>/flag/',
+        IssueFlagCreateView.as_view(),
+        name='issue-flag'
+),
     path(
         'comments/<int:pk>/',
         IssueCommentDetailView.as_view(),
