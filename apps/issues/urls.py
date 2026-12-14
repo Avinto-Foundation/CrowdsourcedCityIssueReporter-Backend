@@ -13,6 +13,8 @@ from .views import (
     IssueSubscriptionCreateView,
     IssueSubscriptionDeleteView,
     IssueNotificationListView,
+    IssueNotificationMarkAsReadView,
+    IssueAssignmentView,
 )
 
 urlpatterns = [
@@ -25,16 +27,16 @@ urlpatterns = [
         name='issue-comment-list-create'
     ),
     path(
-         '<int:pk>/flag/',
+        '<int:pk>/flag/',
         IssueFlagCreateView.as_view(),
         name='issue-flag'
-),
+    ),
     path(
         'comments/<int:pk>/',
         IssueCommentDetailView.as_view(),
         name='issue-comment-detail'
     ),
-        path(
+    path(
         '<int:pk>/subscribe/',
         IssueSubscriptionCreateView.as_view(),
         name='issue-subscribe'
@@ -48,6 +50,16 @@ urlpatterns = [
         'notifications/',
         IssueNotificationListView.as_view(),
         name='issue-notification-list'
+    ),
+    path(
+        'notifications/<int:pk>/read/',
+        IssueNotificationMarkAsReadView.as_view(),
+        name='issue-notification-mark-read'
+    ),
+    path(
+        '<int:pk>/assign/',
+        IssueAssignmentView.as_view(),
+        name='issue-assign'
     ),
 
     path('<int:pk>/vote/', IssueVoteView.as_view(), name='issue-vote'),

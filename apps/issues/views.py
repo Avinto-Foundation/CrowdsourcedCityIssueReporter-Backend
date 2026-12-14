@@ -16,12 +16,16 @@ from .models import (
 )
 from .serializers import (
     IssueSerializer,
+    IssueAssignmentSerializer,
     IssueCommentSerializer,
     IssueFlagSerializer,
     IssueSubscriptionSerializer,
     IssueNotificationSerializer,
 )
-from .permissions import IsRegisteredUser
+from .permissions import (
+    IsRegisteredUser,
+    IsDistrictAdminOrSuperadmin,
+)
 
 
 class IssueCreateView(generics.CreateAPIView):
@@ -268,3 +272,61 @@ class IssueNotificationListView(generics.ListAPIView):
         return IssueNotification.objects.filter(
             recipient=self.request.user
         ).order_by('-created_at')
+
+class IssueNotificationMarkAsReadView(generics.UpdateAPIView):
+    serializer_class = IssueNotificationSerializer
+    permission_classes = [IsRegisteredUser]
+    http_method_names = ['patch']
+
+    def get_queryset(self):
+        return IssueNotification.objects.filter(
+            recipient=self.request.user
+        )
+
+    def perform_update(self, serializer):
+        serializer.save(is_read=True)
+
+class IssueAssignmentView(APIView):
+    permission_classes = [IsDistrictAdminOrSuperadmin]
+
+    def patch(self, request, pk):
+        try:
+            issue = Issue.objects.select_related(
+                'ward__municipality__district'
+            ).get(pk=pk)
+        except Issue.DoesNotExist:
+            return Response(
+                {"detail": "Issue not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        role_name = request.user.role.role_name
+
+        if role_name == "District Admin":
+            issue_district_id = (
+                issue.ward.municipality.district_id
+            )
+
+            if request.user.district_id != issue_district_id:
+                return Response(
+                    {
+                        "detail": (
+                            "You cannot assign issues outside your district."
+                        )
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+        serializer = IssueAssignmentSerializer(
+            issue,
+            data=request.data,
+            partial=True
+        )
+
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )

@@ -29,6 +29,13 @@ class Issue(models.Model):
         on_delete=models.PROTECT,
         related_name='reported_issues'
     )
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='assigned_issues'
+    )
     category = models.ForeignKey(
         Category,
         on_delete=models.PROTECT,
@@ -67,6 +74,7 @@ class Issue(models.Model):
     def __str__(self):
         return self.title
 
+
 class IssueVote(models.Model):
     issue = models.ForeignKey(
         Issue,
@@ -90,6 +98,8 @@ class IssueVote(models.Model):
 
     def __str__(self):
         return f"{self.user} voted for {self.issue}"
+
+
 class IssueComment(models.Model):
     issue = models.ForeignKey(
         Issue,
@@ -107,6 +117,8 @@ class IssueComment(models.Model):
 
     def __str__(self):
         return f"Comment by {self.user} on {self.issue}"
+
+
 class IssueFlag(models.Model):
     STATUS_CHOICES = [
         ('Pending', 'Pending'),
@@ -142,6 +154,8 @@ class IssueFlag(models.Model):
 
     def __str__(self):
         return f"{self.user} flagged {self.issue}"
+
+
 class IssueSubscription(models.Model):
     issue = models.ForeignKey(
         Issue,
@@ -165,6 +179,7 @@ class IssueSubscription(models.Model):
 
     def __str__(self):
         return f"{self.user} subscribed to {self.issue}"
+
 
 class IssueNotification(models.Model):
     issue = models.ForeignKey(

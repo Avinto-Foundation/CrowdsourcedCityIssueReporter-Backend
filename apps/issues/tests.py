@@ -1721,4 +1721,360 @@ class IssueCreationTests(APITestCase):
             status.HTTP_403_FORBIDDEN
         )
 
+def test_registered_user_can_mark_own_notification_as_read(self):
+    issue = Issue.objects.create(
+        user=self.user,
+        category=self.category,
+        ward=self.ward,
+        title="Test Issue",
+        description="Test description",
+        latitude=27.7172,
+        longitude=85.3240,
+    )
 
+    notification = IssueNotification.objects.create(
+        issue=issue,
+        recipient=self.user,
+        message="Your issue status has been updated.",
+    )
+
+    self.client.force_authenticate(user=self.user)
+
+    response = self.client.patch(
+        reverse(
+            "issue-notification-mark-read",
+            kwargs={"pk": notification.id}
+        )
+    )
+
+    self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    notification.refresh_from_db()
+    self.assertTrue(notification.is_read)
+
+def test_user_cannot_mark_another_users_notification_as_read(self):
+    another_user = User.objects.create_user(
+        username="anotheruser",
+        email="anotheruser@example.com",
+        password="TestPassword123!",
+        full_name="Another User",
+        role=self.registered_role,
+    )
+
+    issue = Issue.objects.create(
+        user=another_user,
+        category=self.category,
+        ward=self.ward,
+        title="Another User Issue",
+        description="Test description",
+        latitude=27.7172,
+        longitude=85.3240,
+    )
+
+    notification = IssueNotification.objects.create(
+        issue=issue,
+        recipient=another_user,
+        message="Another user's notification.",
+    )
+
+    self.client.force_authenticate(user=self.user)
+
+    response = self.client.patch(
+        reverse(
+            "issue-notification-mark-read",
+            kwargs={"pk": notification.id}
+        )
+    )
+
+    self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    notification.refresh_from_db()
+    self.assertFalse(notification.is_read)
+
+def test_guest_cannot_mark_notification_as_read(self):
+    response = self.client.patch(
+        reverse(
+            "issue-notification-mark-read",
+            kwargs={"pk": 1}
+        )
+    )
+
+    self.assertEqual(
+        response.status_code,
+        status.HTTP_401_UNAUTHORIZED
+    )
+
+def test_municipality_staff_cannot_mark_notification_as_read(self):
+    self.client.force_authenticate(user=self.staff_user)
+
+    response = self.client.patch(
+        reverse(
+            "issue-notification-mark-read",
+            kwargs={"pk": 1}
+        )
+    )
+
+    self.assertEqual(
+        response.status_code,
+        status.HTTP_403_FORBIDDEN
+    )
+
+def test_marking_nonexistent_notification_returns_404(self):
+    self.client.force_authenticate(user=self.user)
+
+    response = self.client.patch(
+        reverse(
+            "issue-notification-mark-read",
+            kwargs={"pk": 99999}
+        )
+    )
+
+    self.assertEqual(
+        response.status_code,
+        status.HTTP_404_NOT_FOUND
+    )
+
+class IssueAssignmentTests(APITestCase):
+
+    def setUp(self):
+        self.registered_role = Role.objects.get(
+            role_name="Registered User"
+        )
+        self.staff_role = Role.objects.get(
+            role_name="Municipality Staff"
+        )
+        self.admin_role = Role.objects.get(
+            role_name="District Admin"
+        )
+        self.superadmin_role = Role.objects.get(
+            role_name="Superadmin"
+        )
+
+        self.district = District.objects.create(
+            district_name="Assignment Test District"
+        )
+
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Assignment Test Municipality"
+        )
+
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1
+        )
+
+        self.second_district = District.objects.create(
+            district_name="Other Assignment District"
+        )
+
+        self.second_municipality = Municipality.objects.create(
+            district=self.second_district,
+            municipality_name="Other Assignment Municipality"
+        )
+
+        self.second_ward = Ward.objects.create(
+            municipality=self.second_municipality,
+            ward_number=2
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Assignment Test Category",
+            category_name_ne="परीक्षण श्रेणी",
+            description_en="Assignment testing",
+            description_ne="परीक्षण",
+            is_active=True
+        )
+
+        self.registered_user = User.objects.create_user(
+            username="assignmentuser",
+            email="assignmentuser@example.com",
+            password="TestPassword123!",
+            full_name="Assignment User",
+            role=self.registered_role
+        )
+
+        self.staff_user = User.objects.create_user(
+            username="assignmentstaff",
+            email="assignmentstaff@example.com",
+            password="TestPassword123!",
+            full_name="Assignment Staff",
+            role=self.staff_role,
+            municipality=self.municipality
+        )
+
+        self.other_staff = User.objects.create_user(
+            username="otherassignmentstaff",
+            email="otherassignmentstaff@example.com",
+            password="TestPassword123!",
+            full_name="Other Assignment Staff",
+            role=self.staff_role,
+            municipality=self.second_municipality
+        )
+
+        self.district_admin = User.objects.create_user(
+            username="assignmentadmin",
+            email="assignmentadmin@example.com",
+            password="TestPassword123!",
+            full_name="Assignment Admin",
+            role=self.admin_role,
+            district=self.district
+        )
+
+        self.other_district_admin = User.objects.create_user(
+            username="otherassignmentadmin",
+            email="otherassignmentadmin@example.com",
+            password="TestPassword123!",
+            full_name="Other Assignment Admin",
+            role=self.admin_role,
+            district=self.second_district
+        )
+
+        self.superadmin = User.objects.create_user(
+            username="assignmentsuperadmin",
+            email="assignmentsuperadmin@example.com",
+            password="TestPassword123!",
+            full_name="Assignment Superadmin",
+            role=self.superadmin_role
+        )
+
+        self.issue = Issue.objects.create(
+            user=self.registered_user,
+            category=self.category,
+            ward=self.ward,
+            title="Issue for Assignment",
+            description="Testing issue assignment",
+            latitude=27.7172,
+            longitude=85.3240
+        )
+
+        self.url = reverse(
+            "issue-assign",
+            kwargs={"pk": self.issue.id}
+        )
+
+    def test_district_admin_can_assign_issue_in_own_district(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.patch(
+            self.url,
+            {"assigned_to": self.staff_user.id},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+        self.issue.refresh_from_db()
+        self.assertEqual(self.issue.assigned_to, self.staff_user)
+
+    def test_district_admin_cannot_assign_issue_outside_own_district(self):
+        other_issue = Issue.objects.create(
+            user=self.registered_user,
+            category=self.category,
+            ward=self.second_ward,
+            title="Issue in Other District",
+            description="Testing district restriction",
+            latitude=27.7000,
+            longitude=85.3000
+        )
+
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.patch(
+            reverse("issue-assign", kwargs={"pk": other_issue.id}),
+            {"assigned_to": self.other_staff.id},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_superadmin_can_assign_issue(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.patch(
+            self.url,
+            {"assigned_to": self.staff_user.id},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+        self.issue.refresh_from_db()
+        self.assertEqual(self.issue.assigned_to, self.staff_user)
+
+    def test_registered_user_cannot_assign_issue(self):
+        self.client.force_authenticate(user=self.registered_user)
+
+        response = self.client.patch(
+            self.url,
+            {"assigned_to": self.staff_user.id},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_municipality_staff_cannot_assign_issue(self):
+        self.client.force_authenticate(user=self.staff_user)
+
+        response = self.client.patch(
+            self.url,
+            {"assigned_to": self.staff_user.id},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_issue_cannot_be_assigned_to_staff_from_another_municipality(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.patch(
+            self.url,
+            {"assigned_to": self.other_staff.id},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_issue_cannot_be_assigned_to_non_staff_user(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.patch(
+            self.url,
+            {"assigned_to": self.registered_user.id},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_assignment_returns_404_for_nonexistent_issue(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.patch(
+            reverse("issue-assign", kwargs={"pk": 99999}),
+            {"assigned_to": self.staff_user.id},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
