@@ -1,7 +1,13 @@
 
 from rest_framework import serializers
 
-from .models import Issue, IssueComment, IssueFlag, IssueSubscription, IssueNotification
+from .models import (
+    Issue,
+    IssueComment,
+    IssueFlag,
+    IssueSubscription,
+    IssueNotification,
+)
 
 
 class IssueSerializer(serializers.ModelSerializer):
@@ -40,6 +46,27 @@ class IssueSerializer(serializers.ModelSerializer):
         return value
 
 
+class IssueAssignmentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Issue
+        fields = ['assigned_to']
+
+    def validate_assigned_to(self, value):
+        if value.role.role_name != "Municipality Staff":
+            raise serializers.ValidationError(
+                "Issues can only be assigned to Municipality Staff."
+            )
+
+        issue = self.instance
+
+        if value.municipality_id != issue.ward.municipality_id:
+            raise serializers.ValidationError(
+                "The staff member must belong to the issue's municipality."
+            )
+
+        return value
+
+
 class IssueCommentSerializer(serializers.ModelSerializer):
     class Meta:
         model = IssueComment
@@ -58,6 +85,8 @@ class IssueCommentSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         ]
+
+
 class IssueFlagSerializer(serializers.ModelSerializer):
     class Meta:
         model = IssueFlag
@@ -76,6 +105,8 @@ class IssueFlagSerializer(serializers.ModelSerializer):
             'status',
             'created_at',
         ]
+
+
 class IssueSubscriptionSerializer(serializers.ModelSerializer):
     class Meta:
         model = IssueSubscription
@@ -91,6 +122,7 @@ class IssueSubscriptionSerializer(serializers.ModelSerializer):
             'user',
             'created_at',
         ]
+
 
 class IssueNotificationSerializer(serializers.ModelSerializer):
     class Meta:

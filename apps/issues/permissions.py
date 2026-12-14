@@ -12,3 +12,18 @@ class IsRegisteredUser(permissions.BasePermission):
             and request.user.role
             and request.user.role.role_name == "Registered User"
         )
+
+
+class IsDistrictAdminOrSuperadmin(permissions.BasePermission):
+    message = "Only District Admins and Superadmins can assign issues."
+
+    def has_permission(self, request, view):
+        return (
+            request.user
+            and request.user.is_authenticated
+            and request.user.role
+            and request.user.role.role_name in [
+                "District Admin",
+                "Superadmin",
+            ]
+        )
