@@ -1,5 +1,5 @@
 
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
 from rest_framework import generics, status
 from rest_framework.response import Response
@@ -13,7 +13,9 @@ from .models import (
     IssueFlag,
     IssueSubscription,
     IssueNotification,
+    IssueStatusHistory,
 )
+
 from .serializers import (
     IssueSerializer,
     IssueAssignmentSerializer,
@@ -21,10 +23,13 @@ from .serializers import (
     IssueFlagSerializer,
     IssueSubscriptionSerializer,
     IssueNotificationSerializer,
+    IssueStatusHistorySerializer,
 )
+
 from .permissions import (
     IsRegisteredUser,
     IsDistrictAdminOrSuperadmin,
+    IsMunicipalityStaff,
 )
 
 
@@ -264,6 +269,8 @@ class IssueSubscriptionDeleteView(generics.DestroyAPIView):
         except IssueSubscription.DoesNotExist:
             from rest_framework.exceptions import NotFound
             raise NotFound("You are not subscribed to this issue.")
+
+
 class IssueNotificationListView(generics.ListAPIView):
     serializer_class = IssueNotificationSerializer
     permission_classes = [IsRegisteredUser]
@@ -272,6 +279,7 @@ class IssueNotificationListView(generics.ListAPIView):
         return IssueNotification.objects.filter(
             recipient=self.request.user
         ).order_by('-created_at')
+
 
 class IssueNotificationMarkAsReadView(generics.UpdateAPIView):
     serializer_class = IssueNotificationSerializer
@@ -286,47 +294,137 @@ class IssueNotificationMarkAsReadView(generics.UpdateAPIView):
     def perform_update(self, serializer):
         serializer.save(is_read=True)
 
+
 class IssueAssignmentView(APIView):
     permission_classes = [IsDistrictAdminOrSuperadmin]
 
     def patch(self, request, pk):
-        try:
-            issue = Issue.objects.select_related(
-                'ward__municipality__district'
-            ).get(pk=pk)
-        except Issue.DoesNotExist:
-            return Response(
-                {"detail": "Issue not found."},
-                status=status.HTTP_404_NOT_FOUND
+        with transaction.atomic():
+            try:
+                issue = Issue.objects.select_for_update().select_related(
+                    'ward__municipality__district'
+                ).get(pk=pk)
+            except Issue.DoesNotExist:
+                return Response(
+                    {"detail": "Issue not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            role_name = request.user.role.role_name
+
+            if role_name == "District Admin":
+                issue_district_id = (
+                    issue.ward.municipality.district_id
+                )
+
+                if request.user.district_id != issue_district_id:
+                    return Response(
+                        {
+                            "detail": (
+                                "You cannot assign issues outside your district."
+                            )
+                        },
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+
+            serializer = IssueAssignmentSerializer(
+                issue,
+                data=request.data,
+                partial=True
             )
 
-        role_name = request.user.role.role_name
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
 
-        if role_name == "District Admin":
-            issue_district_id = (
-                issue.ward.municipality.district_id
-            )
+            if issue.status in ['Submitted', 'Under Review']:
+                previous_status = issue.status
 
-            if request.user.district_id != issue_district_id:
+                issue.status = 'Assigned'
+                issue.save(update_fields=['status', 'updated_at'])
+
+                IssueStatusHistory.objects.create(
+                    issue=issue,
+                    previous_status=previous_status,
+                    new_status='Assigned',
+                    changed_by=request.user,
+                    remarks='Issue assigned to Municipality Staff.'
+                )
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )
+
+class IssueStatusUpdateView(APIView):
+    permission_classes = [IsMunicipalityStaff]
+
+    ALLOWED_TRANSITIONS = {
+        'Assigned': ['In Progress'],
+        'In Progress': ['Resolved'],
+    }
+
+    def patch(self, request, pk):
+        with transaction.atomic():
+            try:
+                issue = Issue.objects.select_for_update().get(pk=pk)
+            except Issue.DoesNotExist:
+                return Response(
+                    {"detail": "Issue not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            if issue.assigned_to_id != request.user.id:
                 return Response(
                     {
                         "detail": (
-                            "You cannot assign issues outside your district."
+                            "You can only update issues assigned to you."
                         )
                     },
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-        serializer = IssueAssignmentSerializer(
-            issue,
-            data=request.data,
-            partial=True
-        )
+            new_status = request.data.get('status')
+            remarks = request.data.get('remarks', '')
 
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
+            valid_statuses = [
+                choice[0] for choice in Issue.STATUS_CHOICES
+            ]
+
+            if new_status not in valid_statuses:
+                return Response(
+                    {"status": "Please provide a valid issue status."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            allowed_statuses = self.ALLOWED_TRANSITIONS.get(
+                issue.status, []
+            )
+
+            if new_status not in allowed_statuses:
+                return Response(
+                    {
+                        "detail": (
+                            f"Status cannot change from {issue.status} "
+                            f"to {new_status}."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            previous_status = issue.status
+
+            issue.status = new_status
+            issue.save(update_fields=['status', 'updated_at'])
+
+            history = IssueStatusHistory.objects.create(
+                issue=issue,
+                previous_status=previous_status,
+                new_status=new_status,
+                changed_by=request.user,
+                remarks=remarks
+            )
 
         return Response(
-            serializer.data,
+            IssueStatusHistorySerializer(history).data,
             status=status.HTTP_200_OK
         )
