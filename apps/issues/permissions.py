@@ -27,3 +27,15 @@ class IsDistrictAdminOrSuperadmin(permissions.BasePermission):
                 "Superadmin",
             ]
         )
+
+
+class IsMunicipalityStaff(permissions.BasePermission):
+    message = "Only Municipality Staff can update issue statuses."
+
+    def has_permission(self, request, view):
+        return (
+            request.user
+            and request.user.is_authenticated
+            and request.user.role
+            and request.user.role.role_name == "Municipality Staff"
+        )

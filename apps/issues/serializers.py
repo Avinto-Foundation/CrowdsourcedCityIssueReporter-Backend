@@ -7,6 +7,7 @@ from .models import (
     IssueFlag,
     IssueSubscription,
     IssueNotification,
+    IssueStatusHistory,
 )
 
 
@@ -142,3 +143,18 @@ class IssueNotificationSerializer(serializers.ModelSerializer):
             'message',
             'created_at',
         ]
+
+
+class IssueStatusHistorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IssueStatusHistory
+        fields = [
+            'id',
+            'issue',
+            'previous_status',
+            'new_status',
+            'changed_by',
+            'remarks',
+            'created_at',
+        ]
+        read_only_fields = fields

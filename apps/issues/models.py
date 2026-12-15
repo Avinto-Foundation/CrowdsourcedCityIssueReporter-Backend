@@ -198,3 +198,30 @@ class IssueNotification(models.Model):
 
     def __str__(self):
         return f"Notification for {self.recipient}: {self.message}"
+class IssueStatusHistory(models.Model):
+    issue = models.ForeignKey(
+        Issue,
+        on_delete=models.CASCADE,
+        related_name='status_history'
+    )
+    previous_status = models.CharField(
+        max_length=20,
+        choices=Issue.STATUS_CHOICES
+    )
+    new_status = models.CharField(
+        max_length=20,
+        choices=Issue.STATUS_CHOICES
+    )
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='issue_status_changes'
+    )
+    remarks = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return (
+            f"{self.issue}: {self.previous_status} "
+            f"to {self.new_status}"
+        )

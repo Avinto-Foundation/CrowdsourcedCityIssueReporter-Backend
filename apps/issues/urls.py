@@ -15,6 +15,7 @@ from .views import (
     IssueNotificationListView,
     IssueNotificationMarkAsReadView,
     IssueAssignmentView,
+    IssueStatusUpdateView,
 )
 
 urlpatterns = [
@@ -60,6 +61,11 @@ urlpatterns = [
         '<int:pk>/assign/',
         IssueAssignmentView.as_view(),
         name='issue-assign'
+    ),
+    path(
+        '<int:pk>/status/',
+        IssueStatusUpdateView.as_view(),
+        name='issue-status-update'
     ),
 
     path('<int:pk>/vote/', IssueVoteView.as_view(), name='issue-vote'),

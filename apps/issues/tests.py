@@ -1,14 +1,24 @@
 
-from django.utils import timezone
 from datetime import timedelta
+
+from django.utils import timezone
 from django.urls import reverse
+
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import Role, User
 from apps.categories.models import Category
 from apps.geography.models import District, Municipality, Ward
-from apps.issues.models import Issue, IssueVote, IssueComment, IssueFlag, IssueSubscription, IssueNotification
+from apps.issues.models import (
+    Issue,
+    IssueVote,
+    IssueComment,
+    IssueFlag,
+    IssueSubscription,
+    IssueNotification,
+    IssueStatusHistory,
+)
 
 
 class IssueCreationTests(APITestCase):
@@ -93,213 +103,7 @@ class IssueCreationTests(APITestCase):
             "longitude": 85.3240,
         }
 
-    def test_registered_user_can_upvote_issue(self):
-        issue = Issue.objects.create(
-            user=self.user,
-            category=self.category,
-            ward=self.ward,
-            title="Test Issue",
-            description="Test description",
-            latitude=27.7172,
-            longitude=85.3240,
-        )
-
-        self.client.force_authenticate(user=self.user)
-
-        response = self.client.post(
-            reverse("issue-vote", kwargs={"pk": issue.id})
-        )
-
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_201_CREATED,
-        )
-        self.assertTrue(
-            IssueVote.objects.filter(
-                issue=issue,
-                user=self.user
-            ).exists()
-        )
-
-    def test_user_cannot_upvote_same_issue_twice(self):
-        issue = Issue.objects.create(
-            user=self.user,
-            category=self.category,
-            ward=self.ward,
-            title="Test Issue",
-            description="Test description",
-            latitude=27.7172,
-            longitude=85.3240,
-        )
-
-        self.client.force_authenticate(user=self.user)
-
-        self.client.post(
-            reverse("issue-vote", kwargs={"pk": issue.id})
-        )
-
-        response = self.client.post(
-            reverse("issue-vote", kwargs={"pk": issue.id})
-        )
-
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_400_BAD_REQUEST,
-        )
-        self.assertEqual(
-            IssueVote.objects.filter(
-                issue=issue,
-                user=self.user
-            ).count(),
-            1
-        )
-
-    def test_registered_user_can_remove_upvote(self):
-        issue = Issue.objects.create(
-            user=self.user,
-            category=self.category,
-            ward=self.ward,
-            title="Test Issue",
-            description="Test description",
-            latitude=27.7172,
-            longitude=85.3240,
-        )
-
-        IssueVote.objects.create(
-            issue=issue,
-            user=self.user
-        )
-
-        self.client.force_authenticate(user=self.user)
-
-        response = self.client.delete(
-            reverse("issue-unvote", kwargs={"pk": issue.id})
-        )
-
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
-        self.assertFalse(
-            IssueVote.objects.filter(
-                issue=issue,
-                user=self.user
-            ).exists()
-        )
-    
-
-    def test_user_cannot_remove_vote_they_have_not_made(self):
-        issue = Issue.objects.create(
-            user=self.user,
-            category=self.category,
-            ward=self.ward,
-            title="Test Issue",
-            description="Test description",
-            latitude=27.7172,
-            longitude=85.3240,
-        )
-
-        self.client.force_authenticate(user=self.user)
-
-        response = self.client.delete(
-            reverse("issue-unvote", kwargs={"pk": issue.id})
-        )
-
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_404_NOT_FOUND,
-        )
-
-    def test_guest_cannot_upvote_issue(self):
-        issue = Issue.objects.create(
-            user=self.user,
-            category=self.category,
-            ward=self.ward,
-            title="Test Issue",
-            description="Test description",
-            latitude=27.7172,
-            longitude=85.3240,
-        )
-
-        response = self.client.post(
-            reverse("issue-vote", kwargs={"pk": issue.id})
-        )
-
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_401_UNAUTHORIZED,
-        )
-
-    def test_municipality_staff_cannot_upvote_issue(self):
-        issue = Issue.objects.create(
-            user=self.user,
-            category=self.category,
-            ward=self.ward,
-            title="Test Issue",
-            description="Test description",
-            latitude=27.7172,
-            longitude=85.3240,
-        )
-
-        self.client.force_authenticate(user=self.staff_user)
-
-        response = self.client.post(
-            reverse("issue-vote", kwargs={"pk": issue.id})
-        )
-
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_403_FORBIDDEN,
-        )
-
-    def test_user_cannot_upvote_nonexistent_issue(self):
-        self.client.force_authenticate(user=self.user)
-
-        response = self.client.post(
-            reverse("issue-vote", kwargs={"pk": 99999})
-        )
-
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_404_NOT_FOUND,
-        )
-
-    def test_issue_list_displays_vote_count(self):
-        issue = Issue.objects.create(
-            user=self.user,
-            category=self.category,
-            ward=self.ward,
-            title="Test Issue",
-            description="Test description",
-            latitude=27.7172,
-            longitude=85.3240,
-        )
-
-        IssueVote.objects.create(issue=issue, user=self.user)
-
-        response = self.client.get(reverse("issue-list"))
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["results"][0]["vote_count"], 1)
-
-    def test_issue_vote_count_is_zero_by_default(self):
-        issue = Issue.objects.create(
-            user=self.user,
-            category=self.category,
-            ward=self.ward,
-            title="Test Issue",
-            description="Test description",
-            latitude=27.7172,
-            longitude=85.3240,
-        )
-
-        response = self.client.get(
-            reverse("issue-detail", kwargs={"pk": issue.id})
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["vote_count"], 0)
-
+    # Issue creation tests
 
     def test_registered_user_can_create_issue(self):
         self.client.force_authenticate(user=self.user)
@@ -447,6 +251,222 @@ class IssueCreationTests(APITestCase):
 
         self.assertEqual(issue.priority, "Medium")
 
+    # Issue voting tests
+
+    def test_registered_user_can_upvote_issue(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse("issue-vote", kwargs={"pk": issue.id})
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        self.assertTrue(
+            IssueVote.objects.filter(
+                issue=issue,
+                user=self.user
+            ).exists()
+        )
+
+    def test_user_cannot_upvote_same_issue_twice(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        self.client.post(
+            reverse("issue-vote", kwargs={"pk": issue.id})
+        )
+
+        response = self.client.post(
+            reverse("issue-vote", kwargs={"pk": issue.id})
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        self.assertEqual(
+            IssueVote.objects.filter(
+                issue=issue,
+                user=self.user
+            ).count(),
+            1
+        )
+
+    def test_registered_user_can_remove_upvote(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        IssueVote.objects.create(
+            issue=issue,
+            user=self.user
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.delete(
+            reverse("issue-unvote", kwargs={"pk": issue.id})
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+
+        self.assertFalse(
+            IssueVote.objects.filter(
+                issue=issue,
+                user=self.user
+            ).exists()
+        )
+
+    def test_user_cannot_remove_vote_they_have_not_made(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.delete(
+            reverse("issue-unvote", kwargs={"pk": issue.id})
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+    def test_guest_cannot_upvote_issue(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        response = self.client.post(
+            reverse("issue-vote", kwargs={"pk": issue.id})
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_municipality_staff_cannot_upvote_issue(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.client.force_authenticate(user=self.staff_user)
+
+        response = self.client.post(
+            reverse("issue-vote", kwargs={"pk": issue.id})
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_user_cannot_upvote_nonexistent_issue(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            reverse("issue-vote", kwargs={"pk": 99999})
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+    def test_issue_list_displays_vote_count(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        IssueVote.objects.create(
+            issue=issue,
+            user=self.user
+        )
+
+        response = self.client.get(reverse("issue-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["results"][0]["vote_count"], 1)
+
+    def test_issue_vote_count_is_zero_by_default(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        response = self.client.get(
+            reverse("issue-detail", kwargs={"pk": issue.id})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["vote_count"], 0)
+
+    # Public issue listing and detail tests
+
     def test_guest_can_view_issue_list(self):
         Issue.objects.create(
             user=self.user,
@@ -499,6 +519,8 @@ class IssueCreationTests(APITestCase):
             status.HTTP_404_NOT_FOUND,
         )
 
+    # Issue filtering tests
+
     def test_filter_issues_by_category(self):
         Issue.objects.create(
             user=self.user,
@@ -525,11 +547,7 @@ class IssueCreationTests(APITestCase):
             {"category": self.category.id},
         )
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
-
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["title"],
@@ -562,11 +580,7 @@ class IssueCreationTests(APITestCase):
             {"district": self.district.id},
         )
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
-
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["title"],
@@ -599,11 +613,7 @@ class IssueCreationTests(APITestCase):
             {"municipality": self.municipality.id},
         )
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
-
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["title"],
@@ -636,16 +646,14 @@ class IssueCreationTests(APITestCase):
             {"ward": self.ward.id},
         )
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
-
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["title"],
             "Ward 1 Issue",
         )
+
+    # Issue search tests
 
     def test_search_issues_by_title(self):
         Issue.objects.create(
@@ -673,10 +681,7 @@ class IssueCreationTests(APITestCase):
             {"search": "Pothole"},
         )
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["title"],
@@ -709,10 +714,7 @@ class IssueCreationTests(APITestCase):
             {"search": "pothole"},
         )
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["title"],
@@ -748,15 +750,14 @@ class IssueCreationTests(APITestCase):
             },
         )
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["title"],
             "Pothole on Main Road",
         )
+
+    # Issue status filtering tests
 
     def test_filter_issues_by_status(self):
         Issue.objects.create(
@@ -786,15 +787,14 @@ class IssueCreationTests(APITestCase):
             {"status": "Submitted"},
         )
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(
             response.data["results"][0]["title"],
             "Submitted Issue",
         )
+
+    # Issue sorting tests
 
     def test_issues_are_sorted_by_newest_first_by_default(self):
         Issue.objects.create(
@@ -938,6 +938,59 @@ class IssueCreationTests(APITestCase):
             "Recently Updated Issue",
         )
 
+    def test_issues_are_sorted_by_most_upvoted_first(self):
+        issue_with_more_votes = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Issue with more votes",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        issue_with_fewer_votes = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Issue with fewer votes",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        IssueVote.objects.create(
+            issue=issue_with_more_votes,
+            user=self.user
+        )
+
+        IssueVote.objects.create(
+            issue=issue_with_more_votes,
+            user=self.staff_user
+        )
+
+        IssueVote.objects.create(
+            issue=issue_with_fewer_votes,
+            user=self.user
+        )
+
+        response = self.client.get(
+            reverse("issue-list"),
+            {"sort": "most_upvoted"}
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.assertEqual(
+            response.data["results"][0]["id"],
+            issue_with_more_votes.id
+        )
+
+    # Issue pagination tests
+
     def test_issue_list_returns_maximum_10_issues_per_page(self):
         for i in range(12):
             Issue.objects.create(
@@ -998,56 +1051,7 @@ class IssueCreationTests(APITestCase):
         self.assertIsNotNone(response.data["next"])
         self.assertIsNone(response.data["previous"])
 
-    def test_issues_are_sorted_by_most_upvoted_first(self):
-        issue_with_more_votes = Issue.objects.create(
-            user=self.user,
-            category=self.category,
-            ward=self.ward,
-            title="Issue with more votes",
-            description="Test description",
-            latitude=27.7172,
-            longitude=85.3240,
-        )
-
-        issue_with_fewer_votes = Issue.objects.create(
-            user=self.user,
-            category=self.category,
-            ward=self.ward,
-            title="Issue with fewer votes",
-            description="Test description",
-            latitude=27.7172,
-            longitude=85.3240,
-        )
-
-        IssueVote.objects.create(
-            issue=issue_with_more_votes,
-            user=self.user
-        )
-
-        IssueVote.objects.create(
-            issue=issue_with_more_votes,
-            user=self.staff_user
-        )
-
-        IssueVote.objects.create(
-            issue=issue_with_fewer_votes,
-            user=self.user
-        )
-
-        response = self.client.get(
-            reverse("issue-list"),
-            {"sort": "most_upvoted"}
-        )
-
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK
-        )
-
-        self.assertEqual(
-            response.data["results"][0]["id"],
-            issue_with_more_votes.id
-        )
+    # Issue comment tests
 
     def test_registered_user_can_create_comment(self):
         issue = Issue.objects.create(
@@ -1279,6 +1283,8 @@ class IssueCreationTests(APITestCase):
             IssueComment.objects.filter(pk=comment.id).exists()
         )
 
+    # Issue flag tests
+
     def test_registered_user_can_flag_issue(self):
         issue = Issue.objects.create(
             user=self.user,
@@ -1387,6 +1393,7 @@ class IssueCreationTests(APITestCase):
             response.status_code,
             status.HTTP_403_FORBIDDEN
         )
+
     def test_cannot_flag_nonexistent_issue(self):
         self.client.force_authenticate(user=self.user)
 
@@ -1453,9 +1460,9 @@ class IssueCreationTests(APITestCase):
         )
 
         flag = IssueFlag.objects.get(issue=issue, user=self.user)
-
         self.assertEqual(flag.status, "Pending")
 
+    # Issue subscription tests
 
     def test_registered_user_can_subscribe_to_issue(self):
         issue = Issue.objects.create(
@@ -1590,7 +1597,11 @@ class IssueCreationTests(APITestCase):
             reverse("issue-unsubscribe", kwargs={"pk": issue.id})
         )
 
-        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_204_NO_CONTENT
+        )
+
         self.assertFalse(
             IssueSubscription.objects.filter(
                 issue=issue,
@@ -1620,6 +1631,7 @@ class IssueCreationTests(APITestCase):
             status.HTTP_404_NOT_FOUND
         )
 
+    # Issue notification tests
 
     def test_registered_user_can_view_own_notifications(self):
         issue = Issue.objects.create(
@@ -1721,118 +1733,119 @@ class IssueCreationTests(APITestCase):
             status.HTTP_403_FORBIDDEN
         )
 
-def test_registered_user_can_mark_own_notification_as_read(self):
-    issue = Issue.objects.create(
-        user=self.user,
-        category=self.category,
-        ward=self.ward,
-        title="Test Issue",
-        description="Test description",
-        latitude=27.7172,
-        longitude=85.3240,
-    )
-
-    notification = IssueNotification.objects.create(
-        issue=issue,
-        recipient=self.user,
-        message="Your issue status has been updated.",
-    )
-
-    self.client.force_authenticate(user=self.user)
-
-    response = self.client.patch(
-        reverse(
-            "issue-notification-mark-read",
-            kwargs={"pk": notification.id}
+    def test_registered_user_can_mark_own_notification_as_read(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
         )
-    )
 
-    self.assertEqual(response.status_code, status.HTTP_200_OK)
-
-    notification.refresh_from_db()
-    self.assertTrue(notification.is_read)
-
-def test_user_cannot_mark_another_users_notification_as_read(self):
-    another_user = User.objects.create_user(
-        username="anotheruser",
-        email="anotheruser@example.com",
-        password="TestPassword123!",
-        full_name="Another User",
-        role=self.registered_role,
-    )
-
-    issue = Issue.objects.create(
-        user=another_user,
-        category=self.category,
-        ward=self.ward,
-        title="Another User Issue",
-        description="Test description",
-        latitude=27.7172,
-        longitude=85.3240,
-    )
-
-    notification = IssueNotification.objects.create(
-        issue=issue,
-        recipient=another_user,
-        message="Another user's notification.",
-    )
-
-    self.client.force_authenticate(user=self.user)
-
-    response = self.client.patch(
-        reverse(
-            "issue-notification-mark-read",
-            kwargs={"pk": notification.id}
+        notification = IssueNotification.objects.create(
+            issue=issue,
+            recipient=self.user,
+            message="Your issue status has been updated.",
         )
-    )
 
-    self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.client.force_authenticate(user=self.user)
 
-    notification.refresh_from_db()
-    self.assertFalse(notification.is_read)
-
-def test_guest_cannot_mark_notification_as_read(self):
-    response = self.client.patch(
-        reverse(
-            "issue-notification-mark-read",
-            kwargs={"pk": 1}
+        response = self.client.patch(
+            reverse(
+                "issue-notification-mark-read",
+                kwargs={"pk": notification.id}
+            )
         )
-    )
 
-    self.assertEqual(
-        response.status_code,
-        status.HTTP_401_UNAUTHORIZED
-    )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-def test_municipality_staff_cannot_mark_notification_as_read(self):
-    self.client.force_authenticate(user=self.staff_user)
+        notification.refresh_from_db()
+        self.assertTrue(notification.is_read)
 
-    response = self.client.patch(
-        reverse(
-            "issue-notification-mark-read",
-            kwargs={"pk": 1}
+    def test_user_cannot_mark_another_users_notification_as_read(self):
+        another_user = User.objects.create_user(
+            username="anotheruser",
+            email="anotheruser@example.com",
+            password="TestPassword123!",
+            full_name="Another User",
+            role=self.registered_role,
         )
-    )
 
-    self.assertEqual(
-        response.status_code,
-        status.HTTP_403_FORBIDDEN
-    )
-
-def test_marking_nonexistent_notification_returns_404(self):
-    self.client.force_authenticate(user=self.user)
-
-    response = self.client.patch(
-        reverse(
-            "issue-notification-mark-read",
-            kwargs={"pk": 99999}
+        issue = Issue.objects.create(
+            user=another_user,
+            category=self.category,
+            ward=self.ward,
+            title="Another User Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
         )
-    )
 
-    self.assertEqual(
-        response.status_code,
-        status.HTTP_404_NOT_FOUND
-    )
+        notification = IssueNotification.objects.create(
+            issue=issue,
+            recipient=another_user,
+            message="Another user's notification.",
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(
+            reverse(
+                "issue-notification-mark-read",
+                kwargs={"pk": notification.id}
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+        notification.refresh_from_db()
+        self.assertFalse(notification.is_read)
+
+    def test_guest_cannot_mark_notification_as_read(self):
+        response = self.client.patch(
+            reverse(
+                "issue-notification-mark-read",
+                kwargs={"pk": 1}
+            )
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED
+        )
+
+    def test_municipality_staff_cannot_mark_notification_as_read(self):
+        self.client.force_authenticate(user=self.staff_user)
+
+        response = self.client.patch(
+            reverse(
+                "issue-notification-mark-read",
+                kwargs={"pk": 1}
+            )
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_marking_nonexistent_notification_returns_404(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(
+            reverse(
+                "issue-notification-mark-read",
+                kwargs={"pk": 99999}
+            )
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
 
 class IssueAssignmentTests(APITestCase):
 
@@ -1966,8 +1979,19 @@ class IssueAssignmentTests(APITestCase):
             response.status_code,
             status.HTTP_200_OK
         )
+
         self.issue.refresh_from_db()
+
         self.assertEqual(self.issue.assigned_to, self.staff_user)
+        self.assertEqual(self.issue.status, "Assigned")
+
+        history = IssueStatusHistory.objects.get(
+            issue=self.issue
+        )
+
+        self.assertEqual(history.previous_status, "Submitted")
+        self.assertEqual(history.new_status, "Assigned")
+        self.assertEqual(history.changed_by, self.district_admin)
 
     def test_district_admin_cannot_assign_issue_outside_own_district(self):
         other_issue = Issue.objects.create(
@@ -2006,8 +2030,11 @@ class IssueAssignmentTests(APITestCase):
             response.status_code,
             status.HTTP_200_OK
         )
+
         self.issue.refresh_from_db()
+
         self.assertEqual(self.issue.assigned_to, self.staff_user)
+        self.assertEqual(self.issue.status, "Assigned")
 
     def test_registered_user_cannot_assign_issue(self):
         self.client.force_authenticate(user=self.registered_user)
