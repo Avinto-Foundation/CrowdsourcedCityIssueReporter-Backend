@@ -1,3 +1,4 @@
+
 from datetime import timedelta
 from django.db import models, transaction
 from django.db.models import Q, Count, Avg
@@ -7,7 +8,11 @@ from rest_framework import generics, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import (
+    NotFound,
+    ValidationError,
+    PermissionDenied,
+)
 
 from .models import (
     Issue,
@@ -121,6 +126,26 @@ class IssueDetailView(generics.RetrieveAPIView):
     queryset = Issue.objects.all()
     serializer_class = IssueSerializer
     permission_classes = [AllowAny]
+
+
+class IssueUpdateDeleteView(generics.RetrieveUpdateDestroyAPIView):
+    serializer_class = IssueSerializer
+    permission_classes = [IsRegisteredUser]
+    http_method_names = ['get', 'put', 'patch', 'delete']
+
+    def get_queryset(self):
+        return Issue.objects.filter(user=self.request.user)
+
+    def get_object(self):
+        issue = super().get_object()
+
+        if issue.status not in ['Submitted', 'Under Review']:
+            raise PermissionDenied(
+                "Issues can only be edited or deleted "
+                "while Submitted or Under Review."
+            )
+
+        return issue
 
 
 class IssueVoteView(APIView):
@@ -678,6 +703,7 @@ class IssueFeedbackCreateView(generics.CreateAPIView):
             issue=issue,
             user=self.request.user
         )
+
 
 class IssueDashboardView(APIView):
     permission_classes = [IsAuthenticated]
