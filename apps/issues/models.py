@@ -2,7 +2,7 @@
 from django.conf import settings
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.db import models
-
+from rest_framework.parsers import MultiPartParser, FormParser
 from apps.categories.models import Category
 from apps.geography.models import Ward
 
@@ -293,3 +293,38 @@ class IssueFeedback(models.Model):
 
     def __str__(self):
         return f"Feedback by {self.user} on {self.issue}"
+
+
+class IssueImage(models.Model):
+    IMAGE_TYPE_CHOICES = [
+        ('Reporter', 'Reporter'),
+        ('Progress', 'Progress / Resolution'),
+    ]
+
+    issue = models.ForeignKey(
+        Issue,
+        on_delete=models.CASCADE,
+        related_name='images'
+    )
+
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='uploaded_issue_images'
+    )
+
+    image_data = models.BinaryField()
+
+    file_name = models.CharField(max_length=255)
+
+    content_type = models.CharField(max_length=100)
+
+    image_type = models.CharField(
+        max_length=10,
+        choices=IMAGE_TYPE_CHOICES
+    )
+
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.file_name} - {self.issue.title}"

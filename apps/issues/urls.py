@@ -21,6 +21,9 @@ from .views import (
     IssueReopenRequestReviewView,
     IssueFeedbackCreateView,
     IssueDashboardView,
+    IssueImageListCreateView,
+    IssueImageDetailView,
+    IssueImageDeleteView,
 )
 
 urlpatterns = [
@@ -38,6 +41,24 @@ urlpatterns = [
         '<int:pk>/edit-delete/',
         IssueUpdateDeleteView.as_view(),
         name='issue-edit-delete'
+    ),
+
+    path(
+        '<int:pk>/images/',
+        IssueImageListCreateView.as_view(),
+        name='issue-image-list-create'
+    ),
+
+    path(
+        'images/<int:pk>/',
+        IssueImageDetailView.as_view(),
+        name='issue-image-detail'
+    ),
+
+    path(
+        'images/<int:pk>/delete/',
+        IssueImageDeleteView.as_view(),
+        name='issue-image-delete'
     ),
 
     path(

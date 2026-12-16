@@ -3,6 +3,7 @@ from rest_framework import serializers
 
 from .models import (
     Issue,
+    IssueImage,
     IssueComment,
     IssueFlag,
     IssueSubscription,
@@ -205,3 +206,46 @@ class IssueFeedbackSerializer(serializers.ModelSerializer):
             'user',
             'created_at',
         ]
+class IssueImageSerializer(serializers.ModelSerializer):
+    image = serializers.ImageField(write_only=True)
+
+    class Meta:
+        model = IssueImage
+        fields = [
+            'id',
+            'issue',
+            'uploaded_by',
+            'image',
+            'file_name',
+            'content_type',
+            'image_type',
+            'uploaded_at',
+        ]
+        read_only_fields = [
+            'id',
+            'issue',
+            'uploaded_by',
+            'file_name',
+            'content_type',
+            'uploaded_at',
+        ]
+
+    def validate_image(self, value):
+        max_size = 5 * 1024 * 1024  # 5 MB
+
+        if value.size > max_size:
+            raise serializers.ValidationError(
+                "Image size cannot exceed 5 MB."
+            )
+
+        return value
+
+    def create(self, validated_data):
+        image = validated_data.pop('image')
+
+        return IssueImage.objects.create(
+            **validated_data,
+            image_data=image.read(),
+            file_name=image.name,
+            content_type=image.content_type or 'application/octet-stream',
+        )
