@@ -1,6 +1,8 @@
-
+from io import BytesIO
+from PIL import Image
 from datetime import timedelta
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from django.urls import reverse
 
@@ -12,6 +14,7 @@ from apps.categories.models import Category
 from apps.geography.models import District, Municipality, Ward
 from apps.issues.models import (
     Issue,
+    IssueImage,
     IssueVote,
     IssueComment,
     IssueFlag,
@@ -3246,3 +3249,321 @@ class IssueEditDeleteTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+class IssueImageUploadTests(APITestCase):
+
+    def setUp(self):
+        self.registered_role = Role.objects.get(
+            role_name="Registered User"
+        )
+
+        self.user = User.objects.create_user(
+            username="imageuser",
+            email="imageuser@example.com",
+            password="TestPassword123!",
+            full_name="Image Test User",
+            role=self.registered_role,
+        )
+
+        self.other_user = User.objects.create_user(
+            username="otherimageuser",
+            email="otherimageuser@example.com",
+            password="TestPassword123!",
+            full_name="Other Image User",
+            role=self.registered_role,
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Image Test Category",
+            category_name_ne="Image Test Category",
+            description_en="Image test",
+            description_ne="Image test",
+            is_active=True,
+        )
+
+        self.district = District.objects.create(
+            district_name="Image Test District"
+        )
+
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Image Test Municipality",
+        )
+
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+
+        self.issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Image Test Issue",
+            description="Testing issue image uploads.",
+            latitude=27.717200,
+            longitude=85.324000,
+        )
+
+        self.url = reverse(
+            "issue-image-list-create",
+            kwargs={"pk": self.issue.id}
+        )
+
+
+    def get_test_image(self):
+        image_buffer = BytesIO()
+
+        image = Image.new(
+            "RGB",
+            (100, 100),
+            color="red"
+        )
+
+        image.save(image_buffer, format="PNG")
+
+        return SimpleUploadedFile(
+            "test.png",
+            image_buffer.getvalue(),
+            content_type="image/png"
+        )
+
+    def test_reporter_can_upload_image(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image(),
+                "image_type": "Reporter",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        self.assertEqual(
+            IssueImage.objects.filter(
+                issue=self.issue,
+                image_type="Reporter"
+            ).count(),
+            1
+        )
+
+    def test_another_user_cannot_upload_reporter_image(self):
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image(),
+                "image_type": "Reporter",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+        self.assertEqual(
+            IssueImage.objects.filter(issue=self.issue).count(),
+            0
+        )
+
+    def test_guest_cannot_upload_image(self):
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image(),
+                "image_type": "Reporter",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED
+        )
+
+    def test_reporter_cannot_upload_after_assignment(self):
+        self.issue.status = "Assigned"
+        self.issue.save()
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image(),
+                "image_type": "Reporter",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_reporter_cannot_upload_more_than_three_images(self):
+        self.client.force_authenticate(user=self.user)
+
+        for _ in range(3):
+            response = self.client.post(
+                self.url,
+                {
+                    "image": self.get_test_image(),
+                    "image_type": "Reporter",
+                },
+                format="multipart"
+            )
+
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_201_CREATED
+            )
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image(),
+                "image_type": "Reporter",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(
+            IssueImage.objects.filter(
+                issue=self.issue,
+                image_type="Reporter"
+            ).count(),
+            3
+        )
+
+    def test_guest_can_view_issue_image_list(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+    def test_reporter_can_delete_own_image(self):
+        self.client.force_authenticate(user=self.user)
+
+        image = IssueImage.objects.create(
+            issue=self.issue,
+            uploaded_by=self.user,
+            image_data=self.get_test_image().read(),
+            file_name="test.png",
+            content_type="image/png",
+            image_type="Reporter"
+        )
+
+        url = reverse(
+            "issue-image-delete",
+            kwargs={"pk": image.id}
+        )
+
+        response = self.client.delete(url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_204_NO_CONTENT
+        )
+
+        self.assertFalse(
+            IssueImage.objects.filter(pk=image.id).exists()
+        )
+
+    def test_another_user_cannot_delete_reporter_image(self):
+        image = IssueImage.objects.create(
+            issue=self.issue,
+            uploaded_by=self.user,
+            image_data=self.get_test_image().read(),
+            file_name="test.png",
+            content_type="image/png",
+            image_type="Reporter"
+        )
+
+        self.client.force_authenticate(user=self.other_user)
+
+        url = reverse(
+            "issue-image-delete",
+            kwargs={"pk": image.id}
+        )
+
+        response = self.client.delete(url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+        self.assertTrue(
+            IssueImage.objects.filter(pk=image.id).exists()
+        )
+
+    def test_reporter_cannot_delete_image_after_assignment(self):
+        image = IssueImage.objects.create(
+            issue=self.issue,
+            uploaded_by=self.user,
+            image_data=self.get_test_image().read(),
+            file_name="test.png",
+            content_type="image/png",
+            image_type="Reporter"
+        )
+
+        self.issue.status = "Assigned"
+        self.issue.save()
+
+        self.client.force_authenticate(user=self.user)
+
+        url = reverse(
+            "issue-image-delete",
+            kwargs={"pk": image.id}
+        )
+
+        response = self.client.delete(url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+    def test_guest_can_retrieve_image(self):
+        image = IssueImage.objects.create(
+            issue=self.issue,
+            uploaded_by=self.user,
+            image_data=self.get_test_image().read(),
+            file_name="test.png",
+            content_type="image/png",
+            image_type="Reporter"
+        )
+
+        url = reverse(
+            "issue-image-detail",
+            kwargs={"pk": image.id}
+        )
+
+        response = self.client.get(url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.assertEqual(
+            response["Content-Type"],
+            "image/png"
+        )

@@ -1,13 +1,16 @@
 
 from datetime import timedelta
+
 from django.db import models, transaction
 from django.db.models import Q, Count, Avg
 from django.utils import timezone
 
 from rest_framework import generics, status
 from rest_framework.response import Response
+from django.http import HttpResponse
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.exceptions import (
     NotFound,
     ValidationError,
@@ -16,6 +19,7 @@ from rest_framework.exceptions import (
 
 from .models import (
     Issue,
+    IssueImage,
     IssueVote,
     IssueComment,
     IssueFlag,
@@ -28,6 +32,7 @@ from .models import (
 
 from .serializers import (
     IssueSerializer,
+    IssueImageSerializer,
     IssueAssignmentSerializer,
     IssueCommentSerializer,
     IssueFlagSerializer,
@@ -639,9 +644,7 @@ class IssueReopenRequestReviewView(APIView):
                     previous_status=previous_status,
                     new_status='Under Review',
                     changed_by=request.user,
-                    remarks=(
-                        f"Issue reopened. {review_remarks}"
-                    )
+                    remarks=f"Issue reopened. {review_remarks}"
                 )
 
             IssueNotification.objects.create(
@@ -720,7 +723,6 @@ class IssueDashboardView(APIView):
             "ward__municipality__district"
         ).all()
 
-        # Apply role-based data access.
         if role_name == "District Admin":
             if not user.district:
                 return Response(
@@ -747,7 +749,6 @@ class IssueDashboardView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        # Apply date filters.
         period = request.query_params.get("period", "all")
         today = timezone.localdate()
 
@@ -794,45 +795,38 @@ class IssueDashboardView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Total issues.
         total_issues = issues.count()
 
-        # Status counts.
         status_counts = {
             choice[0]: 0 for choice in Issue.STATUS_CHOICES
         }
         for item in issues.values("status").annotate(count=Count("id")):
             status_counts[item["status"]] = item["count"]
 
-        # Priority counts.
         priority_counts = {
             choice[0]: 0 for choice in Issue.PRIORITY_CHOICES
         }
         for item in issues.values("priority").annotate(count=Count("id")):
             priority_counts[item["priority"]] = item["count"]
 
-        # Category statistics.
         category_counts = list(
             issues.values("category__category_name_en")
             .annotate(count=Count("id"))
             .order_by("category__category_name_en")
         )
 
-        # District statistics.
         district_counts = list(
             issues.values("ward__municipality__district__district_name")
             .annotate(count=Count("id"))
             .order_by("ward__municipality__district__district_name")
         )
 
-        # Municipality statistics.
         municipality_counts = list(
             issues.values("ward__municipality__municipality_name")
             .annotate(count=Count("id"))
             .order_by("ward__municipality__municipality_name")
         )
 
-        # Ward statistics.
         ward_counts = list(
             issues.values(
                 "ward__ward_number",
@@ -845,7 +839,6 @@ class IssueDashboardView(APIView):
             )
         )
 
-        # Feedback statistics for the filtered issues.
         feedback = IssueFeedback.objects.filter(issue__in=issues)
 
         feedback_stats = feedback.aggregate(
@@ -872,3 +865,112 @@ class IssueDashboardView(APIView):
                 )
             }
         })
+
+
+class IssueImageListCreateView(generics.ListCreateAPIView):
+    serializer_class = IssueImageSerializer
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    def get_queryset(self):
+        return IssueImage.objects.filter(
+            issue_id=self.kwargs['pk']
+        ).order_by('uploaded_at')
+
+    def perform_create(self, serializer):
+        try:
+            issue = Issue.objects.select_related(
+                'ward__municipality__district',
+                'assigned_to',
+                'user'
+            ).get(pk=self.kwargs['pk'])
+        except Issue.DoesNotExist:
+            raise NotFound("Issue not found.")
+
+        user = self.request.user
+        role_name = user.role.role_name if user.role else None
+        image_type = self.request.data.get('image_type')
+
+        if image_type == 'Reporter':
+            if role_name != 'Registered User' or issue.user_id != user.id:
+                raise PermissionDenied(
+                    "Only the original reporter can upload reporter images."
+                )
+
+            if issue.status not in ['Submitted', 'Under Review']:
+                raise PermissionDenied(
+                    "Reporter images can only be uploaded while the issue "
+                    "is Submitted or Under Review."
+                )
+
+        elif image_type == 'Progress':
+            if role_name == 'Municipality Staff':
+                if issue.assigned_to_id != user.id:
+                    raise PermissionDenied(
+                        "You can only upload progress images for issues "
+                        "assigned to you."
+                    )
+
+            elif role_name == 'District Admin':
+                if (
+                    user.district_id !=
+                    issue.ward.municipality.district_id
+                ):
+                    raise PermissionDenied(
+                        "You cannot upload images for issues outside "
+                        "your district."
+                    )
+
+            elif role_name != 'Superadmin':
+                raise PermissionDenied(
+                    "You do not have permission to upload progress images."
+                )
+
+        else:
+            raise ValidationError({
+                'image_type': "Choose Reporter or Progress."
+            })
+
+        image_count = IssueImage.objects.filter(
+            issue=issue,
+            image_type=image_type
+        ).count()
+
+        if image_count >= 3:
+            raise ValidationError(
+                "A maximum of 3 images is allowed for this image type."
+            )
+
+        serializer.save(
+            issue=issue,
+            uploaded_by=user
+        )
+class IssueImageDetailView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request, pk):
+        try:
+            image = IssueImage.objects.get(pk=pk)
+        except IssueImage.DoesNotExist:
+            raise NotFound("Image not found.")
+
+        return HttpResponse(
+            bytes(image.image_data),
+            content_type=image.content_type
+        )
+
+class IssueImageDeleteView(generics.DestroyAPIView):
+    serializer_class = IssueImageSerializer
+    permission_classes = [IsRegisteredUser]
+
+    def get_queryset(self):
+        return IssueImage.objects.filter(
+            uploaded_by=self.request.user,
+            image_type='Reporter',
+            issue__user=self.request.user,
+            issue__status__in=['Submitted', 'Under Review']
+        )
