@@ -1,10 +1,15 @@
 
+from datetime import timedelta
+
 from django.db import models, transaction
 from django.db.models import Q
+from django.utils import timezone
+
 from rest_framework import generics, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
+from rest_framework.exceptions import NotFound, ValidationError
 
 from .models import (
     Issue,
@@ -14,6 +19,8 @@ from .models import (
     IssueSubscription,
     IssueNotification,
     IssueStatusHistory,
+    IssueReopenRequest,
+    IssueFeedback,
 )
 
 from .serializers import (
@@ -24,6 +31,8 @@ from .serializers import (
     IssueSubscriptionSerializer,
     IssueNotificationSerializer,
     IssueStatusHistorySerializer,
+    IssueReopenRequestSerializer,
+    IssueFeedbackSerializer,
 )
 
 from .permissions import (
@@ -185,7 +194,6 @@ class IssueCommentListCreateView(generics.ListCreateAPIView):
         try:
             issue = Issue.objects.get(pk=self.kwargs['pk'])
         except Issue.DoesNotExist:
-            from rest_framework.exceptions import NotFound
             raise NotFound("Issue not found.")
 
         serializer.save(
@@ -212,14 +220,12 @@ class IssueFlagCreateView(generics.CreateAPIView):
         try:
             issue = Issue.objects.get(pk=self.kwargs['pk'])
         except Issue.DoesNotExist:
-            from rest_framework.exceptions import NotFound
             raise NotFound("Issue not found.")
 
         if IssueFlag.objects.filter(
             issue=issue,
             user=self.request.user
         ).exists():
-            from rest_framework.exceptions import ValidationError
             raise ValidationError(
                 {"detail": "You have already flagged this issue."}
             )
@@ -238,14 +244,12 @@ class IssueSubscriptionCreateView(generics.CreateAPIView):
         try:
             issue = Issue.objects.get(pk=self.kwargs['pk'])
         except Issue.DoesNotExist:
-            from rest_framework.exceptions import NotFound
             raise NotFound("Issue not found.")
 
         if IssueSubscription.objects.filter(
             issue=issue,
             user=self.request.user
         ).exists():
-            from rest_framework.exceptions import ValidationError
             raise ValidationError(
                 {"detail": "You have already subscribed to this issue."}
             )
@@ -267,7 +271,6 @@ class IssueSubscriptionDeleteView(generics.DestroyAPIView):
                 user=self.request.user
             )
         except IssueSubscription.DoesNotExist:
-            from rest_framework.exceptions import NotFound
             raise NotFound("You are not subscribed to this issue.")
 
 
@@ -355,6 +358,7 @@ class IssueAssignmentView(APIView):
             status=status.HTTP_200_OK
         )
 
+
 class IssueStatusUpdateView(APIView):
     permission_classes = [IsMunicipalityStaff]
 
@@ -427,4 +431,252 @@ class IssueStatusUpdateView(APIView):
         return Response(
             IssueStatusHistorySerializer(history).data,
             status=status.HTTP_200_OK
+        )
+
+
+class IssueReopenRequestCreateView(APIView):
+    permission_classes = [IsRegisteredUser]
+
+    def post(self, request, pk):
+        with transaction.atomic():
+            try:
+                issue = Issue.objects.select_for_update().get(pk=pk)
+            except Issue.DoesNotExist:
+                return Response(
+                    {"detail": "Issue not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            if issue.user_id != request.user.id:
+                return Response(
+                    {
+                        "detail": (
+                            "Only the original reporter can request reopening."
+                        )
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            if issue.status != 'Resolved':
+                return Response(
+                    {
+                        "detail": (
+                            "Only resolved issues can be reopened."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            resolution_history = IssueStatusHistory.objects.filter(
+                issue=issue,
+                new_status='Resolved'
+            ).order_by('-created_at').first()
+
+            if resolution_history is None:
+                return Response(
+                    {
+                        "detail": (
+                            "The resolution date could not be determined."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            deadline = resolution_history.created_at + timedelta(days=7)
+
+            if timezone.now() > deadline:
+                return Response(
+                    {
+                        "detail": (
+                            "Reopening requests must be submitted within "
+                            "7 days of resolution."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if IssueReopenRequest.objects.filter(
+                issue=issue,
+                status='Pending'
+            ).exists():
+                return Response(
+                    {
+                        "detail": (
+                            "A reopening request is already pending."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            serializer = IssueReopenRequestSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+
+            reopen_request = serializer.save(
+                issue=issue,
+                user=request.user
+            )
+
+        return Response(
+            IssueReopenRequestSerializer(reopen_request).data,
+            status=status.HTTP_201_CREATED
+        )
+
+
+class IssueReopenRequestReviewView(APIView):
+    permission_classes = [IsDistrictAdminOrSuperadmin]
+
+    def patch(self, request, pk):
+        decision = request.data.get('status')
+        review_remarks = request.data.get('review_remarks', '')
+
+        if decision not in ['Approved', 'Rejected']:
+            return Response(
+                {
+                    "detail": (
+                        "Status must be either Approved or Rejected."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        with transaction.atomic():
+            try:
+                reopen_request = (
+                    IssueReopenRequest.objects.select_for_update()
+                    .select_related(
+                        'issue__ward__municipality__district',
+                        'user'
+                    )
+                    .get(pk=pk)
+                )
+            except IssueReopenRequest.DoesNotExist:
+                return Response(
+                    {"detail": "Reopening request not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            issue = reopen_request.issue
+            role_name = request.user.role.role_name
+
+            if role_name == "District Admin":
+                issue_district_id = (
+                    issue.ward.municipality.district_id
+                )
+
+                if request.user.district_id != issue_district_id:
+                    return Response(
+                        {
+                            "detail": (
+                                "You cannot review requests outside your district."
+                            )
+                        },
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+
+            if reopen_request.status != 'Pending':
+                return Response(
+                    {
+                        "detail": (
+                            "This reopening request has already been reviewed."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if issue.status != 'Resolved':
+                return Response(
+                    {
+                        "detail": (
+                            "This issue is no longer in the Resolved status."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            reopen_request.status = decision
+            reopen_request.reviewed_by = request.user
+            reopen_request.review_remarks = review_remarks
+            reopen_request.reviewed_at = timezone.now()
+            reopen_request.save(
+                update_fields=[
+                    'status',
+                    'reviewed_by',
+                    'review_remarks',
+                    'reviewed_at',
+                ]
+            )
+
+            if decision == 'Approved':
+                previous_status = issue.status
+                issue.status = 'Under Review'
+                issue.save(update_fields=['status', 'updated_at'])
+
+                IssueStatusHistory.objects.create(
+                    issue=issue,
+                    previous_status=previous_status,
+                    new_status='Under Review',
+                    changed_by=request.user,
+                    remarks=(
+                        f"Issue reopened. {review_remarks}"
+                    )
+                )
+
+            IssueNotification.objects.create(
+                issue=issue,
+                recipient=reopen_request.user,
+                message=(
+                    f"Your reopening request for issue #{issue.id} "
+                    f"has been {decision.lower()}."
+                )
+            )
+
+        return Response(
+            IssueReopenRequestSerializer(reopen_request).data,
+            status=status.HTTP_200_OK
+        )
+
+
+class IssueFeedbackCreateView(generics.CreateAPIView):
+    serializer_class = IssueFeedbackSerializer
+    permission_classes = [IsRegisteredUser]
+
+    def perform_create(self, serializer):
+        try:
+            issue = Issue.objects.get(pk=self.kwargs['pk'])
+        except Issue.DoesNotExist:
+            raise NotFound("Issue not found.")
+
+        if issue.user_id != self.request.user.id:
+            raise ValidationError(
+                {
+                    "detail": (
+                        "Only the original reporter can submit feedback."
+                    )
+                }
+            )
+
+        if issue.status not in ['Resolved', 'Closed']:
+            raise ValidationError(
+                {
+                    "detail": (
+                        "Feedback can only be submitted for resolved issues."
+                    )
+                }
+            )
+
+        if IssueFeedback.objects.filter(
+            issue=issue,
+            user=self.request.user
+        ).exists():
+            raise ValidationError(
+                {
+                    "detail": (
+                        "You have already submitted feedback for this issue."
+                    )
+                }
+            )
+
+        serializer.save(
+            issue=issue,
+            user=self.request.user
         )

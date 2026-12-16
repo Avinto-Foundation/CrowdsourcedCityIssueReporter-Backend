@@ -16,10 +16,14 @@ from .views import (
     IssueNotificationMarkAsReadView,
     IssueAssignmentView,
     IssueStatusUpdateView,
+    IssueReopenRequestCreateView,
+    IssueReopenRequestReviewView,
+    IssueFeedbackCreateView,
 )
 
 urlpatterns = [
     path('', IssueListView.as_view(), name='issue-list'),
+
     path('create/', IssueCreateView.as_view(), name='issue-create'),
 
     path(
@@ -28,15 +32,17 @@ urlpatterns = [
         name='issue-comment-list-create'
     ),
     path(
-        '<int:pk>/flag/',
-        IssueFlagCreateView.as_view(),
-        name='issue-flag'
-    ),
-    path(
         'comments/<int:pk>/',
         IssueCommentDetailView.as_view(),
         name='issue-comment-detail'
     ),
+
+    path(
+        '<int:pk>/flag/',
+        IssueFlagCreateView.as_view(),
+        name='issue-flag'
+    ),
+
     path(
         '<int:pk>/subscribe/',
         IssueSubscriptionCreateView.as_view(),
@@ -47,6 +53,7 @@ urlpatterns = [
         IssueSubscriptionDeleteView.as_view(),
         name='issue-unsubscribe'
     ),
+
     path(
         'notifications/',
         IssueNotificationListView.as_view(),
@@ -57,6 +64,7 @@ urlpatterns = [
         IssueNotificationMarkAsReadView.as_view(),
         name='issue-notification-mark-read'
     ),
+
     path(
         '<int:pk>/assign/',
         IssueAssignmentView.as_view(),
@@ -68,7 +76,36 @@ urlpatterns = [
         name='issue-status-update'
     ),
 
-    path('<int:pk>/vote/', IssueVoteView.as_view(), name='issue-vote'),
-    path('<int:pk>/unvote/', IssueRemoveVoteView.as_view(), name='issue-unvote'),
-    path('<int:pk>/', IssueDetailView.as_view(), name='issue-detail'),
+    path(
+        '<int:pk>/reopen/',
+        IssueReopenRequestCreateView.as_view(),
+        name='issue-reopen-request'
+    ),
+    path(
+        'reopen-requests/<int:pk>/review/',
+        IssueReopenRequestReviewView.as_view(),
+        name='issue-reopen-request-review'
+    ),
+    path(
+        '<int:pk>/feedback/',
+        IssueFeedbackCreateView.as_view(),
+        name='issue-feedback'
+    ),
+
+    path(
+        '<int:pk>/vote/',
+        IssueVoteView.as_view(),
+        name='issue-vote'
+    ),
+    path(
+        '<int:pk>/unvote/',
+        IssueRemoveVoteView.as_view(),
+        name='issue-unvote'
+    ),
+
+    path(
+        '<int:pk>/',
+        IssueDetailView.as_view(),
+        name='issue-detail'
+    ),
 ]

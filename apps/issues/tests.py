@@ -2105,3 +2105,602 @@ class IssueAssignmentTests(APITestCase):
             response.status_code,
             status.HTTP_404_NOT_FOUND
         )
+
+
+class IssueReopeningAndFeedbackTests(APITestCase):
+
+    def setUp(self):
+        from apps.issues.models import IssueReopenRequest, IssueFeedback
+
+        self.IssueReopenRequest = IssueReopenRequest
+        self.IssueFeedback = IssueFeedback
+
+        self.registered_role = Role.objects.get(
+            role_name="Registered User"
+        )
+        self.admin_role = Role.objects.get(
+            role_name="District Admin"
+        )
+        self.superadmin_role = Role.objects.get(
+            role_name="Superadmin"
+        )
+
+        self.district = District.objects.create(
+            district_name="Reopening Test District"
+        )
+
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Reopening Test Municipality"
+        )
+
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1
+        )
+
+        self.other_district = District.objects.create(
+            district_name="Other Reopening District"
+        )
+
+        self.other_municipality = Municipality.objects.create(
+            district=self.other_district,
+            municipality_name="Other Reopening Municipality"
+        )
+
+        self.other_ward = Ward.objects.create(
+            municipality=self.other_municipality,
+            ward_number=2
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Reopening Test Category",
+            category_name_ne="पुनः खोल्ने परीक्षण",
+            description_en="Testing reopening and feedback",
+            description_ne="पुनः खोल्ने र प्रतिक्रिया परीक्षण",
+            is_active=True
+        )
+
+        self.reporter = User.objects.create_user(
+            username="reopeningreporter",
+            email="reopeningreporter@example.com",
+            password="TestPassword123!",
+            full_name="Reopening Reporter",
+            role=self.registered_role
+        )
+
+        self.other_user = User.objects.create_user(
+            username="otherreopeninguser",
+            email="otherreopeninguser@example.com",
+            password="TestPassword123!",
+            full_name="Other Reopening User",
+            role=self.registered_role
+        )
+
+        self.district_admin = User.objects.create_user(
+            username="reopeningadmin",
+            email="reopeningadmin@example.com",
+            password="TestPassword123!",
+            full_name="Reopening Admin",
+            role=self.admin_role,
+            district=self.district
+        )
+
+        self.other_district_admin = User.objects.create_user(
+            username="otherreopeningadmin",
+            email="otherreopeningadmin@example.com",
+            password="TestPassword123!",
+            full_name="Other Reopening Admin",
+            role=self.admin_role,
+            district=self.other_district
+        )
+
+        self.superadmin = User.objects.create_user(
+            username="reopeningsuperadmin",
+            email="reopeningsuperadmin@example.com",
+            password="TestPassword123!",
+            full_name="Reopening Superadmin",
+            role=self.superadmin_role
+        )
+
+        self.issue = Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title="Issue for Reopening Test",
+            description="Testing issue reopening and feedback",
+            latitude=27.7172,
+            longitude=85.3240,
+            status="Resolved"
+        )
+
+        self.resolution_history = IssueStatusHistory.objects.create(
+            issue=self.issue,
+            previous_status="In Progress",
+            new_status="Resolved",
+            changed_by=self.district_admin,
+            remarks="Issue resolved."
+        )
+
+        self.reopen_url = reverse(
+            "issue-reopen-request",
+            kwargs={"pk": self.issue.id}
+        )
+
+        self.feedback_url = reverse(
+            "issue-feedback",
+            kwargs={"pk": self.issue.id}
+        )
+
+    def create_reopen_request(self):
+        return self.IssueReopenRequest.objects.create(
+            issue=self.issue,
+            user=self.reporter,
+            reason="The issue has occurred again."
+        )
+
+    # Reopening request tests
+
+    def test_reporter_can_request_issue_reopening(self):
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.reopen_url,
+            {"reason": "The issue has occurred again."},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        self.assertTrue(
+            self.IssueReopenRequest.objects.filter(
+                issue=self.issue,
+                user=self.reporter,
+                status="Pending"
+            ).exists()
+        )
+
+    def test_another_user_cannot_request_issue_reopening(self):
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.post(
+            self.reopen_url,
+            {"reason": "I want this issue reopened."},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_reopening_request_requires_a_reason(self):
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.reopen_url,
+            {},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_reopening_request_is_rejected_after_seven_days(self):
+        IssueStatusHistory.objects.filter(
+            issue=self.issue,
+            new_status="Resolved"
+        ).update(
+            created_at=timezone.now() - timedelta(days=8)
+        )
+
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.reopen_url,
+            {"reason": "The issue has occurred again."},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_unresolved_issue_cannot_be_reopened(self):
+        self.issue.status = "In Progress"
+        self.issue.save()
+
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.reopen_url,
+            {"reason": "Please reopen this issue."},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_duplicate_pending_reopening_request_is_rejected(self):
+        self.create_reopen_request()
+
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.reopen_url,
+            {"reason": "Another reopening request."},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_guest_cannot_request_issue_reopening(self):
+        response = self.client.post(
+            self.reopen_url,
+            {"reason": "Please reopen this issue."},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED
+        )
+
+    # Reopening request review tests
+
+    def test_district_admin_can_approve_reopening_request(self):
+        reopen_request = self.create_reopen_request()
+
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.patch(
+            reverse(
+                "issue-reopen-request-review",
+                kwargs={"pk": reopen_request.id}
+            ),
+            {
+                "status": "Approved",
+                "review_remarks": "Reopening approved."
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.issue.refresh_from_db()
+        reopen_request.refresh_from_db()
+
+        self.assertEqual(self.issue.status, "Under Review")
+        self.assertEqual(reopen_request.status, "Approved")
+        self.assertEqual(
+            reopen_request.reviewed_by,
+            self.district_admin
+        )
+
+        history = IssueStatusHistory.objects.filter(
+            issue=self.issue,
+            new_status="Under Review"
+        ).first()
+
+        self.assertIsNotNone(history)
+        self.assertEqual(history.previous_status, "Resolved")
+        self.assertEqual(history.changed_by, self.district_admin)
+
+        self.assertTrue(
+            IssueNotification.objects.filter(
+                issue=self.issue,
+                recipient=self.reporter
+            ).exists()
+        )
+
+    def test_district_admin_can_reject_reopening_request(self):
+        reopen_request = self.create_reopen_request()
+
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.patch(
+            reverse(
+                "issue-reopen-request-review",
+                kwargs={"pk": reopen_request.id}
+            ),
+            {
+                "status": "Rejected",
+                "review_remarks": "The issue has already been resolved."
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.issue.refresh_from_db()
+        reopen_request.refresh_from_db()
+
+        self.assertEqual(self.issue.status, "Resolved")
+        self.assertEqual(reopen_request.status, "Rejected")
+
+        self.assertTrue(
+            IssueNotification.objects.filter(
+                issue=self.issue,
+                recipient=self.reporter
+            ).exists()
+        )
+
+    def test_district_admin_cannot_review_request_outside_own_district(self):
+        other_issue = Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.other_ward,
+            title="Issue in Other District",
+            description="Testing district restriction",
+            latitude=27.7000,
+            longitude=85.3000,
+            status="Resolved"
+        )
+
+        reopen_request = self.IssueReopenRequest.objects.create(
+            issue=other_issue,
+            user=self.reporter,
+            reason="Please reopen this issue."
+        )
+
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.patch(
+            reverse(
+                "issue-reopen-request-review",
+                kwargs={"pk": reopen_request.id}
+            ),
+            {"status": "Approved"},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_superadmin_can_review_reopening_request(self):
+        reopen_request = self.create_reopen_request()
+
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.patch(
+            reverse(
+                "issue-reopen-request-review",
+                kwargs={"pk": reopen_request.id}
+            ),
+            {"status": "Approved"},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+
+    def test_registered_user_cannot_review_reopening_request(self):
+        reopen_request = self.create_reopen_request()
+
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.patch(
+            reverse(
+                "issue-reopen-request-review",
+                kwargs={"pk": reopen_request.id}
+            ),
+            {"status": "Approved"},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_invalid_reopening_review_status_is_rejected(self):
+        reopen_request = self.create_reopen_request()
+
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.patch(
+            reverse(
+                "issue-reopen-request-review",
+                kwargs={"pk": reopen_request.id}
+            ),
+            {"status": "Pending"},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_already_reviewed_request_cannot_be_reviewed_again(self):
+        reopen_request = self.create_reopen_request()
+        reopen_request.status = "Rejected"
+        reopen_request.save()
+
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.patch(
+            reverse(
+                "issue-reopen-request-review",
+                kwargs={"pk": reopen_request.id}
+            ),
+            {"status": "Approved"},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    # Issue feedback tests
+
+    def test_reporter_can_submit_feedback(self):
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.feedback_url,
+            {
+                "rating": 5,
+                "comment": "The issue was resolved successfully."
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        self.assertTrue(
+            self.IssueFeedback.objects.filter(
+                issue=self.issue,
+                user=self.reporter,
+                rating=5
+            ).exists()
+        )
+
+    def test_feedback_can_be_submitted_without_rating_or_comment(self):
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.feedback_url,
+            {},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+    def test_feedback_rating_cannot_exceed_five(self):
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.feedback_url,
+            {
+                "rating": 6,
+                "comment": "Testing invalid rating."
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_feedback_rating_cannot_be_less_than_one(self):
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.feedback_url,
+            {
+                "rating": 0,
+                "comment": "Testing invalid rating."
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_another_user_cannot_submit_feedback(self):
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.post(
+            self.feedback_url,
+            {
+                "rating": 4,
+                "comment": "Testing feedback permission."
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_feedback_cannot_be_submitted_for_unresolved_issue(self):
+        self.issue.status = "In Progress"
+        self.issue.save()
+
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.feedback_url,
+            {
+                "rating": 4,
+                "comment": "Testing unresolved issue."
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_reporter_cannot_submit_feedback_twice(self):
+        self.IssueFeedback.objects.create(
+            issue=self.issue,
+            user=self.reporter,
+            rating=4,
+            comment="First feedback."
+        )
+
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.feedback_url,
+            {
+                "rating": 5,
+                "comment": "Second feedback."
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_guest_cannot_submit_feedback(self):
+        response = self.client.post(
+            self.feedback_url,
+            {
+                "rating": 5,
+                "comment": "Guest feedback."
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED
+        )
