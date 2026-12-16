@@ -19,10 +19,17 @@ from .views import (
     IssueReopenRequestCreateView,
     IssueReopenRequestReviewView,
     IssueFeedbackCreateView,
+    IssueDashboardView,
 )
 
 urlpatterns = [
     path('', IssueListView.as_view(), name='issue-list'),
+
+    path(
+        'dashboard/',
+        IssueDashboardView.as_view(),
+        name='issue-dashboard'
+    ),
 
     path('create/', IssueCreateView.as_view(), name='issue-create'),
 
