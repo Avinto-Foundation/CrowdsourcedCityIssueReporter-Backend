@@ -1,14 +1,12 @@
-
 from datetime import timedelta
-
 from django.db import models, transaction
-from django.db.models import Q
+from django.db.models import Q, Count, Avg
 from django.utils import timezone
 
 from rest_framework import generics, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.exceptions import NotFound, ValidationError
 
 from .models import (
@@ -680,3 +678,171 @@ class IssueFeedbackCreateView(generics.CreateAPIView):
             issue=issue,
             user=self.request.user
         )
+
+class IssueDashboardView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from datetime import date
+        from apps.issues.models import IssueFeedback
+
+        user = request.user
+        role_name = user.role.role_name if user.role else None
+
+        issues = Issue.objects.select_related(
+            "category",
+            "ward__municipality__district"
+        ).all()
+
+        # Apply role-based data access.
+        if role_name == "District Admin":
+            if not user.district:
+                return Response(
+                    {"detail": "No district assigned to this account."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            issues = issues.filter(
+                ward__municipality__district=user.district
+            )
+
+        elif role_name == "Municipality Staff":
+            if not user.municipality:
+                return Response(
+                    {"detail": "No municipality assigned to this account."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            issues = issues.filter(
+                ward__municipality=user.municipality
+            )
+
+        elif role_name != "Superadmin":
+            return Response(
+                {"detail": "You do not have permission to access this dashboard."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Apply date filters.
+        period = request.query_params.get("period", "all")
+        today = timezone.localdate()
+
+        if period == "week":
+            start_date = today - timedelta(days=today.weekday())
+            issues = issues.filter(created_at__date__gte=start_date)
+
+        elif period == "month":
+            start_date = today.replace(day=1)
+            issues = issues.filter(created_at__date__gte=start_date)
+
+        elif period == "custom":
+            start_value = request.query_params.get("start_date")
+            end_value = request.query_params.get("end_date")
+
+            if not start_value or not end_value:
+                return Response(
+                    {"detail": "Both start_date and end_date are required."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            try:
+                start_date = date.fromisoformat(start_value)
+                end_date = date.fromisoformat(end_value)
+            except ValueError:
+                return Response(
+                    {"detail": "Dates must use YYYY-MM-DD format."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if start_date > end_date:
+                return Response(
+                    {"detail": "start_date cannot be after end_date."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            issues = issues.filter(
+                created_at__date__range=(start_date, end_date)
+            )
+
+        elif period != "all":
+            return Response(
+                {"detail": "Invalid period. Use all, week, month, or custom."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Total issues.
+        total_issues = issues.count()
+
+        # Status counts.
+        status_counts = {
+            choice[0]: 0 for choice in Issue.STATUS_CHOICES
+        }
+        for item in issues.values("status").annotate(count=Count("id")):
+            status_counts[item["status"]] = item["count"]
+
+        # Priority counts.
+        priority_counts = {
+            choice[0]: 0 for choice in Issue.PRIORITY_CHOICES
+        }
+        for item in issues.values("priority").annotate(count=Count("id")):
+            priority_counts[item["priority"]] = item["count"]
+
+        # Category statistics.
+        category_counts = list(
+            issues.values("category__category_name_en")
+            .annotate(count=Count("id"))
+            .order_by("category__category_name_en")
+        )
+
+        # District statistics.
+        district_counts = list(
+            issues.values("ward__municipality__district__district_name")
+            .annotate(count=Count("id"))
+            .order_by("ward__municipality__district__district_name")
+        )
+
+        # Municipality statistics.
+        municipality_counts = list(
+            issues.values("ward__municipality__municipality_name")
+            .annotate(count=Count("id"))
+            .order_by("ward__municipality__municipality_name")
+        )
+
+        # Ward statistics.
+        ward_counts = list(
+            issues.values(
+                "ward__ward_number",
+                "ward__municipality__municipality_name"
+            )
+            .annotate(count=Count("id"))
+            .order_by(
+                "ward__municipality__municipality_name",
+                "ward__ward_number"
+            )
+        )
+
+        # Feedback statistics for the filtered issues.
+        feedback = IssueFeedback.objects.filter(issue__in=issues)
+
+        feedback_stats = feedback.aggregate(
+            total_feedback=Count("id"),
+            rated_feedback=Count("rating"),
+            average_rating=Avg("rating")
+        )
+
+        return Response({
+            "total_issues": total_issues,
+            "status_counts": status_counts,
+            "priority_counts": priority_counts,
+            "category_counts": category_counts,
+            "district_counts": district_counts,
+            "municipality_counts": municipality_counts,
+            "ward_counts": ward_counts,
+            "feedback": {
+                "total_feedback": feedback_stats["total_feedback"],
+                "rated_feedback": feedback_stats["rated_feedback"],
+                "average_rating": (
+                    float(feedback_stats["average_rating"])
+                    if feedback_stats["average_rating"] is not None
+                    else None
+                )
+            }
+        })

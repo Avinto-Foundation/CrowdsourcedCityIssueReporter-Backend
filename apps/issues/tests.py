@@ -2704,3 +2704,336 @@ class IssueReopeningAndFeedbackTests(APITestCase):
             response.status_code,
             status.HTTP_401_UNAUTHORIZED
         )
+
+class IssueDashboardTests(APITestCase):
+
+    def setUp(self):
+        from apps.issues.models import IssueFeedback
+
+        self.IssueFeedback = IssueFeedback
+
+        self.registered_role, _ = Role.objects.get_or_create(
+            role_name="Registered User"
+        )
+        self.admin_role, _ = Role.objects.get_or_create(
+            role_name="District Admin"
+        )
+        self.superadmin_role, _ = Role.objects.get_or_create(
+            role_name="Superadmin"
+        )
+        self.staff_role, _ = Role.objects.get_or_create(
+            role_name="Municipality Staff"
+        )
+
+        self.district_a = District.objects.create(
+            district_name="Dashboard District A"
+        )
+        self.district_b = District.objects.create(
+            district_name="Dashboard District B"
+        )
+
+        self.municipality_a = Municipality.objects.create(
+            district=self.district_a,
+            municipality_name="Dashboard Municipality A"
+        )
+        self.municipality_b = Municipality.objects.create(
+            district=self.district_b,
+            municipality_name="Dashboard Municipality B"
+        )
+
+        self.ward_a = Ward.objects.create(
+            municipality=self.municipality_a,
+            ward_number=1
+        )
+        self.ward_b = Ward.objects.create(
+            municipality=self.municipality_b,
+            ward_number=1
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Dashboard Test Category",
+            category_name_ne="ड्यासबोर्ड परीक्षण",
+            description_en="Dashboard testing",
+            description_ne="ड्यासबोर्ड परीक्षण",
+            is_active=True
+        )
+
+        self.reporter = User.objects.create_user(
+            username="dashboardreporter",
+            email="dashboardreporter@example.com",
+            password="TestPassword123!",
+            full_name="Dashboard Reporter",
+            role=self.registered_role
+        )
+
+        self.district_admin = User.objects.create_user(
+            username="dashboardadmin",
+            email="dashboardadmin@example.com",
+            password="TestPassword123!",
+            full_name="Dashboard Admin",
+            role=self.admin_role,
+            district=self.district_a
+        )
+
+        self.superadmin = User.objects.create_user(
+            username="dashboardsuperadmin",
+            email="dashboardsuperadmin@example.com",
+            password="TestPassword123!",
+            full_name="Dashboard Superadmin",
+            role=self.superadmin_role
+        )
+
+        self.municipality_staff = User.objects.create_user(
+            username="dashboardstaff",
+            email="dashboardstaff@example.com",
+            password="TestPassword123!",
+            full_name="Dashboard Staff",
+            role=self.staff_role,
+            municipality=self.municipality_a
+        )
+
+        self.issue_a1 = self.create_issue(
+            "Dashboard Issue A1",
+            self.ward_a,
+            "Submitted",
+            "Urgent"
+        )
+
+        self.issue_a2 = self.create_issue(
+            "Dashboard Issue A2",
+            self.ward_a,
+            "Resolved",
+            "Low"
+        )
+
+        self.issue_b1 = self.create_issue(
+            "Dashboard Issue B1",
+            self.ward_b,
+            "In Progress",
+            "High"
+        )
+
+        self.dashboard_url = reverse("issue-dashboard")
+
+    def create_issue(self, title, ward, issue_status, priority):
+        return Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=ward,
+            title=title,
+            description="Testing dashboard analytics.",
+            latitude=27.7172,
+            longitude=85.3240,
+            status=issue_status,
+            priority=priority
+        )
+
+    def test_superadmin_can_view_all_dashboard_statistics(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["total_issues"], 3)
+
+    def test_district_admin_only_sees_own_district(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["total_issues"], 2)
+
+    def test_municipality_staff_only_sees_own_municipality(self):
+        self.client.force_authenticate(user=self.municipality_staff)
+
+        response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["total_issues"], 2)
+
+    def test_registered_user_cannot_access_dashboard(self):
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_guest_cannot_access_dashboard(self):
+        response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED
+        )
+
+    def test_dashboard_returns_status_and_priority_counts(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(response.data["total_issues"], 3)
+
+        self.assertEqual(
+            response.data["status_counts"]["Submitted"], 1
+        )
+        self.assertEqual(
+            response.data["status_counts"]["Resolved"], 1
+        )
+        self.assertEqual(
+            response.data["status_counts"]["In Progress"], 1
+        )
+
+        self.assertEqual(
+            response.data["priority_counts"]["Urgent"], 1
+        )
+        self.assertEqual(
+            response.data["priority_counts"]["High"], 1
+        )
+        self.assertEqual(
+            response.data["priority_counts"]["Low"], 1
+        )
+
+    def test_dashboard_returns_category_and_location_statistics(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(len(response.data["category_counts"]), 1)
+        self.assertEqual(len(response.data["district_counts"]), 2)
+        self.assertEqual(len(response.data["municipality_counts"]), 2)
+        self.assertEqual(len(response.data["ward_counts"]), 2)
+
+    def test_dashboard_returns_feedback_statistics(self):
+        self.IssueFeedback.objects.create(
+            issue=self.issue_a2,
+            user=self.reporter,
+            rating=4,
+            comment="Good resolution."
+        )
+
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(
+            response.data["feedback"]["total_feedback"], 1
+        )
+        self.assertEqual(
+            response.data["feedback"]["rated_feedback"], 1
+        )
+        self.assertEqual(
+            response.data["feedback"]["average_rating"], 4.0
+        )
+
+    def test_weekly_filter_returns_current_week_issues(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(
+            self.dashboard_url,
+            {"period": "week"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["total_issues"], 3)
+
+    def test_monthly_filter_returns_current_month_issues(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(
+            self.dashboard_url,
+            {"period": "month"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["total_issues"], 3)
+
+    def test_custom_date_filter_returns_matching_issues(self):
+        from django.utils import timezone
+        from datetime import timedelta
+
+        Issue.objects.filter(pk=self.issue_b1.pk).update(
+            created_at=timezone.now() - timedelta(days=10)
+        )
+
+        today = timezone.localdate()
+
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(
+            self.dashboard_url,
+            {
+                "period": "custom",
+                "start_date": today.isoformat(),
+                "end_date": today.isoformat()
+            }
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["total_issues"], 2)
+
+    def test_invalid_date_period_is_rejected(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(
+            self.dashboard_url,
+            {"period": "invalid"}
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_custom_filter_requires_both_dates(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(
+            self.dashboard_url,
+            {
+                "period": "custom",
+                "start_date": "2026-12-01"
+            }
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_custom_filter_rejects_invalid_date_format(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(
+            self.dashboard_url,
+            {
+                "period": "custom",
+                "start_date": "01-12-2026",
+                "end_date": "2026-12-15"
+            }
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_custom_filter_rejects_start_date_after_end_date(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(
+            self.dashboard_url,
+            {
+                "period": "custom",
+                "start_date": "2026-12-20",
+                "end_date": "2026-12-01"
+            }
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
