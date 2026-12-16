@@ -8,6 +8,8 @@ from .models import (
     IssueSubscription,
     IssueNotification,
     IssueStatusHistory,
+    IssueReopenRequest,
+    IssueFeedback,
 )
 
 
@@ -158,3 +160,48 @@ class IssueStatusHistorySerializer(serializers.ModelSerializer):
             'created_at',
         ]
         read_only_fields = fields
+
+
+class IssueReopenRequestSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IssueReopenRequest
+        fields = [
+            'id',
+            'issue',
+            'user',
+            'reason',
+            'status',
+            'reviewed_by',
+            'review_remarks',
+            'created_at',
+            'reviewed_at',
+        ]
+        read_only_fields = [
+            'id',
+            'issue',
+            'user',
+            'status',
+            'reviewed_by',
+            'review_remarks',
+            'created_at',
+            'reviewed_at',
+        ]
+
+
+class IssueFeedbackSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IssueFeedback
+        fields = [
+            'id',
+            'issue',
+            'user',
+            'rating',
+            'comment',
+            'created_at',
+        ]
+        read_only_fields = [
+            'id',
+            'issue',
+            'user',
+            'created_at',
+        ]
