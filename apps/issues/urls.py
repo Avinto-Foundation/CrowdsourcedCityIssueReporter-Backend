@@ -5,6 +5,7 @@ from .views import (
     IssueCreateView,
     IssueListView,
     IssueDetailView,
+    IssueUpdateDeleteView,
     IssueVoteView,
     IssueRemoveVoteView,
     IssueCommentListCreateView,
@@ -32,6 +33,12 @@ urlpatterns = [
     ),
 
     path('create/', IssueCreateView.as_view(), name='issue-create'),
+
+    path(
+        '<int:pk>/edit-delete/',
+        IssueUpdateDeleteView.as_view(),
+        name='issue-edit-delete'
+    ),
 
     path(
         '<int:pk>/comments/',

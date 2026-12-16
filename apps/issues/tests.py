@@ -3037,3 +3037,212 @@ class IssueDashboardTests(APITestCase):
             response.status_code,
             status.HTTP_400_BAD_REQUEST
         )
+
+class IssueEditDeleteTests(APITestCase):
+
+    def setUp(self):
+        self.registered_role = Role.objects.get(
+            role_name="Registered User"
+        )
+
+        self.staff_role = Role.objects.get(
+            role_name="Municipality Staff"
+        )
+
+        self.user = User.objects.create_user(
+            username="editdeleteuser",
+            email="editdeleteuser@example.com",
+            password="TestPassword123!",
+            full_name="Edit Delete User",
+            role=self.registered_role,
+        )
+
+        self.other_user = User.objects.create_user(
+            username="otheruser",
+            email="otheruser@example.com",
+            password="TestPassword123!",
+            full_name="Other User",
+            role=self.registered_role,
+        )
+
+        self.staff_user = User.objects.create_user(
+            username="editdeletestaff",
+            email="editdeletestaff@example.com",
+            password="TestPassword123!",
+            full_name="Edit Delete Staff",
+            role=self.staff_role,
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="Road Damage",
+            description_en="Damaged roads",
+            description_ne="Damaged roads",
+            is_active=True,
+        )
+
+        self.district = District.objects.create(
+            district_name="Edit Delete District"
+        )
+
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Edit Delete Municipality",
+        )
+
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+
+        self.issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Original Issue Title",
+            description="Original issue description",
+            latitude=27.717200,
+            longitude=85.324000,
+        )
+
+        self.url = reverse(
+            "issue-edit-delete",
+            kwargs={"pk": self.issue.id}
+        )
+
+    def test_user_can_edit_own_submitted_issue(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(
+            self.url,
+            {"title": "Updated Issue Title"},
+            format="json"
+        )
+
+        self.issue.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.issue.title, "Updated Issue Title")
+
+    def test_user_can_edit_own_under_review_issue(self):
+        self.issue.status = "Under Review"
+        self.issue.save()
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(
+            self.url,
+            {"description": "Updated description"},
+            format="json"
+        )
+
+        self.issue.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.issue.description,
+            "Updated description"
+        )
+
+    def test_user_cannot_edit_another_users_issue(self):
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.patch(
+            self.url,
+            {"title": "Unauthorized Update"},
+            format="json"
+        )
+
+        self.issue.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            self.issue.title,
+            "Original Issue Title"
+        )
+
+    def test_user_cannot_edit_issue_after_assignment(self):
+        self.issue.status = "Assigned"
+        self.issue.save()
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(
+            self.url,
+            {"title": "Unauthorized Update"},
+            format="json"
+        )
+
+        self.issue.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(
+            self.issue.title,
+            "Original Issue Title"
+        )
+
+    def test_user_can_delete_own_submitted_issue(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            Issue.objects.filter(pk=self.issue.id).exists()
+        )
+
+    def test_user_can_delete_own_under_review_issue(self):
+        self.issue.status = "Under Review"
+        self.issue.save()
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            Issue.objects.filter(pk=self.issue.id).exists()
+        )
+
+    def test_user_cannot_delete_another_users_issue(self):
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(
+            Issue.objects.filter(pk=self.issue.id).exists()
+        )
+
+    def test_user_cannot_delete_issue_after_assignment(self):
+        self.issue.status = "Assigned"
+        self.issue.save()
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(
+            Issue.objects.filter(pk=self.issue.id).exists()
+        )
+
+    def test_guest_cannot_edit_issue(self):
+        response = self.client.patch(
+            self.url,
+            {"title": "Guest Update"},
+            format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_municipality_staff_cannot_edit_issue(self):
+        self.client.force_authenticate(user=self.staff_user)
+
+        response = self.client.patch(
+            self.url,
+            {"title": "Staff Update"},
+            format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
