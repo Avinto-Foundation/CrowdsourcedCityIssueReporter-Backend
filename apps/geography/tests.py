@@ -11,21 +11,25 @@ class GeographyAPITests(APITestCase):
 
     def setUp(self):
         self.district = District.objects.create(
-            district_name="Kathmandu"
+            district_name="Kathmandu",
+            district_name_ne="काठमाडौं"
         )
 
         self.second_district = District.objects.create(
-            district_name="Lalitpur"
+            district_name="Lalitpur",
+            district_name_ne="ललितपुर"
         )
 
         self.municipality = Municipality.objects.create(
             district=self.district,
-            municipality_name="Kathmandu Metropolitan City"
+            municipality_name="Kathmandu Metropolitan City",
+            municipality_name_ne="काठमाडौं महानगरपालिका"
         )
 
         self.second_municipality = Municipality.objects.create(
             district=self.second_district,
-            municipality_name="Lalitpur Metropolitan City"
+            municipality_name="Lalitpur Metropolitan City",
+            municipality_name_ne="ललितपुर महानगरपालिका"
         )
 
         self.ward = Ward.objects.create(
@@ -55,9 +59,15 @@ class GeographyAPITests(APITestCase):
         self.assertEqual(response.data['count'], 2)
         self.assertEqual(len(response.data['results']), 2)
 
+        district_data = response.data['results'][0]
+
         self.assertEqual(
-            response.data['results'][0]['district_name'],
+            district_data['district_name'],
             "Kathmandu"
+        )
+        self.assertEqual(
+            district_data['district_name_ne'],
+            "काठमाडौं"
         )
 
     def test_guest_can_view_municipality_list(self):
@@ -71,6 +81,17 @@ class GeographyAPITests(APITestCase):
         )
         self.assertEqual(response.data['count'], 2)
         self.assertEqual(len(response.data['results']), 2)
+
+        municipality_data = response.data['results'][0]
+
+        self.assertEqual(
+            municipality_data['municipality_name'],
+            "Kathmandu Metropolitan City"
+        )
+        self.assertEqual(
+            municipality_data['municipality_name_ne'],
+            "काठमाडौं महानगरपालिका"
+        )
 
     def test_municipalities_can_be_filtered_by_district(self):
         response = self.client.get(
@@ -94,6 +115,10 @@ class GeographyAPITests(APITestCase):
         self.assertEqual(
             municipalities[0]['district_name'],
             "Kathmandu"
+        )
+        self.assertEqual(
+            municipalities[0]['district_name_ne'],
+            "काठमाडौं"
         )
 
     def test_guest_can_view_ward_list(self):
@@ -131,6 +156,14 @@ class GeographyAPITests(APITestCase):
             wards[0]['district_name'],
             "Kathmandu"
         )
+        self.assertEqual(
+            wards[0]['municipality_name_ne'],
+            "काठमाडौं महानगरपालिका"
+        )
+        self.assertEqual(
+            wards[0]['district_name_ne'],
+            "काठमाडौं"
+        )
 
     def test_ward_response_contains_location_information(self):
         response = self.client.get(
@@ -157,4 +190,12 @@ class GeographyAPITests(APITestCase):
         self.assertEqual(
             ward_data['district_name'],
             "Kathmandu"
+        )
+        self.assertEqual(
+            ward_data['municipality_name_ne'],
+            "काठमाडौं महानगरपालिका"
+        )
+        self.assertEqual(
+            ward_data['district_name_ne'],
+            "काठमाडौं"
         )
