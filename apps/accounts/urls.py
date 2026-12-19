@@ -1,6 +1,8 @@
+
 from django.urls import path
 
 from apps.accounts import views
+
 
 urlpatterns = [
     path('register/', views.register, name='register'),
@@ -8,4 +10,34 @@ urlpatterns = [
     path('csrf/', views.csrf_token, name='csrf-token'),
     path('refresh/', views.refresh_token, name='refresh-token'),
     path('logout/', views.logout, name='logout'),
+
+    path(
+        'profile/',
+        views.UserProfileView.as_view(),
+        name='user-profile',
+    ),
+
+    path(
+        'change-password/',
+        views.ChangePasswordView.as_view(),
+        name='change-password',
+    ),
+
+    path(
+        'manage-users/',
+        views.UserManagementListView.as_view(),
+        name='user-management-list',
+    ),
+
+    path(
+        'create-staff/',
+        views.StaffAccountCreationView.as_view(),
+        name='staff-account-create',
+    ),
+
+    path(
+        'manage-users/<int:pk>/status/',
+        views.UserAccountStatusView.as_view(),
+        name='user-account-status',
+    ),
 ]
