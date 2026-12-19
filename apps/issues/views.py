@@ -6,10 +6,10 @@ from django.conf import settings
 from django.db import models, transaction
 from django.db.models import Q, Count, Avg
 from django.utils import timezone
+from django.http import HttpResponse
 
 from rest_framework import generics, status
 from rest_framework.response import Response
-from django.http import HttpResponse
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.parsers import MultiPartParser, FormParser
@@ -34,6 +34,7 @@ from .models import (
 
 from .serializers import (
     IssueSerializer,
+    PublicIssueSerializer,
     IssueImageSerializer,
     IssueAssignmentSerializer,
     IssueCommentSerializer,
@@ -59,6 +60,7 @@ class IssueCreateView(generics.CreateAPIView):
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
+
 
 class IssueDuplicateCheckView(APIView):
     permission_classes = [IsRegisteredUser]
@@ -137,7 +139,7 @@ class IssueDuplicateCheckView(APIView):
 
             if distance <= radius:
                 matches.append({
-                    "issue": IssueSerializer(issue).data,
+                    "issue": PublicIssueSerializer(issue).data,
                     "distance_meters": round(distance, 2),
                 })
 
@@ -149,8 +151,9 @@ class IssueDuplicateCheckView(APIView):
             "possible_duplicates": matches,
         })
 
+
 class IssueListView(generics.ListAPIView):
-    serializer_class = IssueSerializer
+    serializer_class = PublicIssueSerializer
     permission_classes = [AllowAny]
 
     def get_queryset(self):
@@ -219,7 +222,7 @@ class IssueListView(generics.ListAPIView):
 
 class IssueDetailView(generics.RetrieveAPIView):
     queryset = Issue.objects.all()
-    serializer_class = IssueSerializer
+    serializer_class = PublicIssueSerializer
     permission_classes = [AllowAny]
 
 
@@ -1039,6 +1042,8 @@ class IssueImageListCreateView(generics.ListCreateAPIView):
             issue=issue,
             uploaded_by=user
         )
+
+
 class IssueImageDetailView(APIView):
     permission_classes = [AllowAny]
 
@@ -1052,6 +1057,7 @@ class IssueImageDetailView(APIView):
             bytes(image.image_data),
             content_type=image.content_type
         )
+
 
 class IssueImageDeleteView(generics.DestroyAPIView):
     serializer_class = IssueImageSerializer

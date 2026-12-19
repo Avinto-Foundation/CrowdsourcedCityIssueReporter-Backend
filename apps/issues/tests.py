@@ -471,7 +471,7 @@ class IssueCreationTests(APITestCase):
     # Public issue listing and detail tests
 
     def test_guest_can_view_issue_list(self):
-        Issue.objects.create(
+        issue = Issue.objects.create(
             user=self.user,
             category=self.category,
             ward=self.ward,
@@ -483,12 +483,18 @@ class IssueCreationTests(APITestCase):
 
         response = self.client.get(reverse("issue-list"))
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
-
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data["results"]), 1)
+
+        public_issue = response.data["results"][0]
+
+        self.assertEqual(public_issue["latitude"], 27.72)
+        self.assertEqual(public_issue["longitude"], 85.32)
+
+        # Exact coordinates must remain unchanged in the database.
+        issue.refresh_from_db()
+        self.assertEqual(float(issue.latitude), 27.7172)
+        self.assertEqual(float(issue.longitude), 85.3240)
 
     def test_guest_can_view_issue_details(self):
         issue = Issue.objects.create(
@@ -505,12 +511,15 @@ class IssueCreationTests(APITestCase):
             reverse("issue-detail", kwargs={"pk": issue.id})
         )
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_200_OK,
-        )
-
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["title"], issue.title)
+        self.assertEqual(response.data["latitude"], 27.72)
+        self.assertEqual(response.data["longitude"], 85.32)
+
+        # Exact coordinates must remain unchanged in the database.
+        issue.refresh_from_db()
+        self.assertEqual(float(issue.latitude), 27.7172)
+        self.assertEqual(float(issue.longitude), 85.3240)
 
     def test_nonexistent_issue_returns_404(self):
         response = self.client.get(
@@ -3668,6 +3677,11 @@ class IssueDuplicateCheckTests(APITestCase):
             100,
         )
 
+        public_issue = response.data["possible_duplicates"][0]["issue"]
+
+        self.assertEqual(public_issue["latitude"], 27.72)
+        self.assertEqual(public_issue["longitude"], 85.32)
+
     def test_does_not_find_issue_outside_100_metres(self):
         self.create_existing_issue(
             latitude=27.7200,
@@ -3686,7 +3700,7 @@ class IssueDuplicateCheckTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 0)
-
+        self.assertEqual(len(response.data["possible_duplicates"]), 0)
     def test_does_not_find_issue_from_different_category(self):
         self.create_existing_issue(
             category=self.second_category,

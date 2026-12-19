@@ -50,6 +50,37 @@ class IssueSerializer(serializers.ModelSerializer):
         return value
 
 
+class PublicIssueSerializer(serializers.ModelSerializer):
+    vote_count = serializers.IntegerField(
+        source='votes.count',
+        read_only=True
+    )
+
+    latitude = serializers.SerializerMethodField()
+    longitude = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Issue
+        fields = [
+            'id',
+            'category',
+            'ward',
+            'title',
+            'description',
+            'latitude',
+            'longitude',
+            'vote_count',
+            'created_at',
+            'updated_at',
+        ]
+
+    def get_latitude(self, obj):
+        return round(float(obj.latitude), 2)
+
+    def get_longitude(self, obj):
+        return round(float(obj.longitude), 2)
+
+
 class IssueAssignmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Issue
@@ -206,6 +237,8 @@ class IssueFeedbackSerializer(serializers.ModelSerializer):
             'user',
             'created_at',
         ]
+
+
 class IssueImageSerializer(serializers.ModelSerializer):
     image = serializers.ImageField(write_only=True)
 
