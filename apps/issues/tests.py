@@ -3567,3 +3567,171 @@ class IssueImageUploadTests(APITestCase):
             response["Content-Type"],
             "image/png"
         )
+
+
+class IssueDuplicateCheckTests(APITestCase):
+
+    def setUp(self):
+        self.registered_role = Role.objects.get(
+            role_name="Registered User"
+        )
+
+        self.user = User.objects.create_user(
+            username="duplicatecheckuser",
+            email="duplicatecheck@example.com",
+            password="TestPassword123!",
+            full_name="Duplicate Check User",
+            role=self.registered_role,
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Duplicate Test Road",
+            category_name_ne="सडक परीक्षण",
+            description_en="Road damage",
+            description_ne="सडक क्षति",
+            is_active=True,
+        )
+
+        self.second_category = Category.objects.create(
+            category_name_en="Duplicate Test Water",
+            category_name_ne="पानी परीक्षण",
+            description_en="Water problems",
+            description_ne="पानीको समस्या",
+            is_active=True,
+        )
+
+        self.district = District.objects.create(
+            district_name="Duplicate Test District"
+        )
+
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Duplicate Test Municipality",
+        )
+
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+
+        self.check_url = reverse("issue-duplicate-check")
+        self.create_url = reverse("issue-create")
+
+        self.issue_data = {
+            "category": self.category.id,
+            "ward": self.ward.id,
+            "title": "Pothole near Main Road",
+            "description": "A large pothole needs repair.",
+            "latitude": 27.7172,
+            "longitude": 85.3240,
+        }
+
+        self.client.force_authenticate(user=self.user)
+
+    def create_existing_issue(
+        self,
+        category=None,
+        latitude=27.7172,
+        longitude=85.3240,
+    ):
+        return Issue.objects.create(
+            user=self.user,
+            category=category or self.category,
+            ward=self.ward,
+            title="Existing road damage",
+            description="Previously reported road damage.",
+            latitude=latitude,
+            longitude=longitude,
+        )
+
+    def test_finds_issue_within_100_metres(self):
+        self.create_existing_issue(
+            latitude=27.7177,
+            longitude=85.3240,
+        )
+
+        response = self.client.post(
+            self.check_url,
+            {
+                "category": self.category.id,
+                "latitude": 27.7172,
+                "longitude": 85.3240,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(len(response.data["possible_duplicates"]), 1)
+        self.assertLessEqual(
+            response.data["possible_duplicates"][0]["distance_meters"],
+            100,
+        )
+
+    def test_does_not_find_issue_outside_100_metres(self):
+        self.create_existing_issue(
+            latitude=27.7200,
+            longitude=85.3240,
+        )
+
+        response = self.client.post(
+            self.check_url,
+            {
+                "category": self.category.id,
+                "latitude": 27.7172,
+                "longitude": 85.3240,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 0)
+
+    def test_does_not_find_issue_from_different_category(self):
+        self.create_existing_issue(
+            category=self.second_category,
+        )
+
+        response = self.client.post(
+            self.check_url,
+            {
+                "category": self.category.id,
+                "latitude": 27.7172,
+                "longitude": 85.3240,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 0)
+
+    def test_invalid_coordinates_are_rejected(self):
+        response = self.client.post(
+            self.check_url,
+            {
+                "category": self.category.id,
+                "latitude": 100,
+                "longitude": 85.3240,
+            },
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_issue_can_still_be_created_when_duplicate_exists(self):
+        self.create_existing_issue()
+
+        response = self.client.post(
+            self.create_url,
+            self.issue_data,
+            format="json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+        self.assertEqual(Issue.objects.count(), 2)

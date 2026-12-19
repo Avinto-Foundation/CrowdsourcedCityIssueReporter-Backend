@@ -1,6 +1,8 @@
 
 from datetime import timedelta
+import math
 
+from django.conf import settings
 from django.db import models, transaction
 from django.db.models import Q, Count, Avg
 from django.utils import timezone
@@ -58,6 +60,94 @@ class IssueCreateView(generics.CreateAPIView):
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
 
+class IssueDuplicateCheckView(APIView):
+    permission_classes = [IsRegisteredUser]
+
+    def post(self, request):
+        category_id = request.data.get("category")
+        latitude = request.data.get("latitude")
+        longitude = request.data.get("longitude")
+
+        if not category_id or latitude is None or longitude is None:
+            return Response(
+                {
+                    "detail": "Category, latitude and longitude are required."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            latitude = float(latitude)
+            longitude = float(longitude)
+            category_id = int(category_id)
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "Invalid category or coordinates."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+            return Response(
+                {"detail": "Invalid geographical coordinates."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        radius = getattr(settings, "ISSUE_DUPLICATE_RADIUS_METERS", 100)
+
+        # Calculate a rough bounding box to reduce database candidates.
+        latitude_delta = radius / 111320
+        longitude_delta = radius / (
+            111320 * max(abs(math.cos(math.radians(latitude))), 0.000001)
+        )
+
+        candidates = Issue.objects.filter(
+            category_id=category_id,
+            latitude__gte=latitude - latitude_delta,
+            latitude__lte=latitude + latitude_delta,
+            longitude__gte=longitude - longitude_delta,
+            longitude__lte=longitude + longitude_delta,
+        )
+
+        matches = []
+
+        # Calculate the actual distance using the Haversine formula.
+        for issue in candidates:
+            issue_latitude = float(issue.latitude)
+            issue_longitude = float(issue.longitude)
+
+            lat1 = math.radians(latitude)
+            lon1 = math.radians(longitude)
+            lat2 = math.radians(issue_latitude)
+            lon2 = math.radians(issue_longitude)
+
+            delta_lat = lat2 - lat1
+            delta_lon = lon2 - lon1
+
+            a = (
+                math.sin(delta_lat / 2) ** 2
+                + math.cos(lat1)
+                * math.cos(lat2)
+                * math.sin(delta_lon / 2) ** 2
+            )
+
+            distance = 6371000 * 2 * math.atan2(
+                math.sqrt(a),
+                math.sqrt(1 - a),
+            )
+
+            if distance <= radius:
+                matches.append({
+                    "issue": IssueSerializer(issue).data,
+                    "distance_meters": round(distance, 2),
+                })
+
+        matches.sort(key=lambda item: item["distance_meters"])
+
+        return Response({
+            "radius_meters": radius,
+            "count": len(matches),
+            "possible_duplicates": matches,
+        })
 
 class IssueListView(generics.ListAPIView):
     serializer_class = IssueSerializer
