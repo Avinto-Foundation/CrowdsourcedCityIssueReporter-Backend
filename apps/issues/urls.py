@@ -3,6 +3,7 @@ from django.urls import path
 
 from .views import (
     IssueCreateView,
+    IssueDuplicateCheckView,
     IssueListView,
     IssueDetailView,
     IssueUpdateDeleteView,
@@ -35,7 +36,17 @@ urlpatterns = [
         name='issue-dashboard'
     ),
 
-    path('create/', IssueCreateView.as_view(), name='issue-create'),
+    path(
+        'create/',
+        IssueCreateView.as_view(),
+        name='issue-create'
+    ),
+
+    path(
+        'check-duplicates/',
+        IssueDuplicateCheckView.as_view(),
+        name='issue-duplicate-check'
+    ),
 
     path(
         '<int:pk>/edit-delete/',
@@ -66,6 +77,7 @@ urlpatterns = [
         IssueCommentListCreateView.as_view(),
         name='issue-comment-list-create'
     ),
+
     path(
         'comments/<int:pk>/',
         IssueCommentDetailView.as_view(),
@@ -83,6 +95,7 @@ urlpatterns = [
         IssueSubscriptionCreateView.as_view(),
         name='issue-subscribe'
     ),
+
     path(
         '<int:pk>/unsubscribe/',
         IssueSubscriptionDeleteView.as_view(),
@@ -94,6 +107,7 @@ urlpatterns = [
         IssueNotificationListView.as_view(),
         name='issue-notification-list'
     ),
+
     path(
         'notifications/<int:pk>/read/',
         IssueNotificationMarkAsReadView.as_view(),
@@ -105,6 +119,7 @@ urlpatterns = [
         IssueAssignmentView.as_view(),
         name='issue-assign'
     ),
+
     path(
         '<int:pk>/status/',
         IssueStatusUpdateView.as_view(),
@@ -116,11 +131,13 @@ urlpatterns = [
         IssueReopenRequestCreateView.as_view(),
         name='issue-reopen-request'
     ),
+
     path(
         'reopen-requests/<int:pk>/review/',
         IssueReopenRequestReviewView.as_view(),
         name='issue-reopen-request-review'
     ),
+
     path(
         '<int:pk>/feedback/',
         IssueFeedbackCreateView.as_view(),
@@ -132,6 +149,7 @@ urlpatterns = [
         IssueVoteView.as_view(),
         name='issue-vote'
     ),
+
     path(
         '<int:pk>/unvote/',
         IssueRemoveVoteView.as_view(),
