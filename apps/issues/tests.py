@@ -468,6 +468,409 @@ class IssueCreationTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["vote_count"], 0)
 
+
+    # Issue map API tests
+
+    def test_guest_can_view_issue_map(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Damaged road",
+            description="Road needs repair.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        response = self.client.get(reverse("issue-map"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+
+        map_issue = response.data["results"][0]
+
+        self.assertEqual(map_issue["id"], issue.id)
+        self.assertEqual(map_issue["title"], "Damaged road")
+
+    def test_issue_map_returns_rounded_coordinates_and_category_names(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Damaged road",
+            description="Road needs repair.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        response = self.client.get(reverse("issue-map"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        map_issue = response.data["results"][0]
+
+        self.assertEqual(map_issue["latitude"], 27.717)
+        self.assertEqual(map_issue["longitude"], 85.324)
+
+        self.assertEqual(
+            map_issue["category"]["name_en"],
+            self.category.category_name_en,
+        )
+        self.assertEqual(
+            map_issue["category"]["name_ne"],
+            self.category.category_name_ne,
+        )
+
+        self.assertEqual(map_issue["status"], "Submitted")
+        self.assertEqual(map_issue["priority"], "Medium")
+
+        # Exact coordinates must remain unchanged in the database.
+        issue.refresh_from_db()
+
+        self.assertEqual(str(issue.latitude), "27.717200")
+        self.assertEqual(str(issue.longitude), "85.324000")
+
+    def test_issue_map_can_filter_by_category(self):
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Damaged road",
+            description="Road needs repair.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        Issue.objects.create(
+            user=self.user,
+            category=self.second_category,
+            ward=self.ward,
+            title="Water supply problem",
+            description="No water supply.",
+            latitude=27.7180,
+            longitude=85.3250,
+        )
+
+        response = self.client.get(
+            reverse("issue-map"),
+            {"category": self.category.id},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(
+            response.data["results"][0]["category"]["id"],
+            self.category.id,
+        )
+
+    
+    def test_issue_map_returns_100_issues_by_default(self):
+        Issue.objects.bulk_create([
+            Issue(
+                user=self.user,
+                category=self.category,
+                ward=self.ward,
+                title=f"Map issue {i}",
+                description="Test map issue.",
+                latitude=27.7172,
+                longitude=85.3240,
+            )
+            for i in range(101)
+        ])
+
+        response = self.client.get(reverse("issue-map"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 101)
+        self.assertEqual(len(response.data["results"]), 100)
+        self.assertIsNotNone(response.data["next"])
+
+    def test_issue_map_page_size_cannot_exceed_500(self):
+        Issue.objects.bulk_create([
+            Issue(
+                user=self.user,
+                category=self.category,
+                ward=self.ward,
+                title=f"Map issue {i}",
+                description="Test map issue.",
+                latitude=27.7172,
+                longitude=85.3240,
+            )
+            for i in range(501)
+        ])
+
+        response = self.client.get(
+            reverse("issue-map"),
+            {"page_size": 1000},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 501)
+        self.assertEqual(len(response.data["results"]), 500)
+        self.assertIsNotNone(response.data["next"])
+
+    
+    def test_issue_map_filters_by_visible_map_area(self):
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Issue inside map area",
+            description="Inside the visible map.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Issue outside map area",
+            description="Outside the visible map.",
+            latitude=27.8000,
+            longitude=85.4000,
+        )
+
+        response = self.client.get(
+            reverse("issue-map"),
+            {
+                "min_lat": 27.7000,
+                "max_lat": 27.7300,
+                "min_lng": 85.3000,
+                "max_lng": 85.3500,
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(
+            response.data["results"][0]["title"],
+            "Issue inside map area",
+        )
+
+    def test_issue_map_rejects_incomplete_map_boundaries(self):
+        response = self.client.get(
+            reverse("issue-map"),
+            {
+                "min_lat": 27.7000,
+                "max_lat": 27.7300,
+            },
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_issue_map_rejects_non_numeric_map_boundaries(self):
+        response = self.client.get(
+            reverse("issue-map"),
+            {
+                "min_lat": "abc",
+                "max_lat": 27.7300,
+                "min_lng": 85.3000,
+                "max_lng": 85.3500,
+            },
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_issue_map_rejects_invalid_map_boundary_ranges(self):
+        response = self.client.get(
+            reverse("issue-map"),
+            {
+                "min_lat": 28.0000,
+                "max_lat": 27.0000,
+                "min_lng": 85.3000,
+                "max_lng": 85.3500,
+            },
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+
+    def test_issue_map_filters_by_district(self):
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Kathmandu issue",
+            description="Test issue.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.second_ward,
+            title="Other district issue",
+            description="Test issue.",
+            latitude=27.5000,
+            longitude=85.0000,
+        )
+
+        response = self.client.get(
+            reverse("issue-map"),
+            {"district": self.district.id},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(
+            response.data["results"][0]["title"],
+            "Kathmandu issue",
+        )
+
+    def test_issue_map_filters_by_municipality(self):
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="First municipality issue",
+            description="Test issue.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.second_ward,
+            title="Second municipality issue",
+            description="Test issue.",
+            latitude=27.5000,
+            longitude=85.0000,
+        )
+
+        response = self.client.get(
+            reverse("issue-map"),
+            {"municipality": self.municipality.id},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(
+            response.data["results"][0]["title"],
+            "First municipality issue",
+        )
+
+    def test_issue_map_filters_by_ward(self):
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="First ward issue",
+            description="Test issue.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.second_ward,
+            title="Second ward issue",
+            description="Test issue.",
+            latitude=27.5000,
+            longitude=85.0000,
+        )
+
+        response = self.client.get(
+            reverse("issue-map"),
+            {"ward": self.ward.id},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(
+            response.data["results"][0]["title"],
+            "First ward issue",
+        )
+
+    def test_issue_map_filters_by_status(self):
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Submitted issue",
+            description="Test issue.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Resolved issue",
+            description="Test issue.",
+            latitude=27.7172,
+            longitude=85.3240,
+            status="Resolved",
+        )
+
+        response = self.client.get(
+            reverse("issue-map"),
+            {"status": "Resolved"},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(
+            response.data["results"][0]["title"],
+            "Resolved issue",
+        )
+
+    def test_issue_map_rejects_non_numeric_filter_id(self):
+        response = self.client.get(
+            reverse("issue-map"),
+            {"category": "abc"},
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_issue_map_rejects_zero_filter_id(self):
+        response = self.client.get(
+            reverse("issue-map"),
+            {"district": "0"},
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_issue_map_returns_empty_for_nonexistent_filter_id(self):
+        response = self.client.get(
+            reverse("issue-map"),
+            {"category": "999999"},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 0)
+
+    def test_issue_map_rejects_invalid_status(self):
+        response = self.client.get(
+            reverse("issue-map"),
+            {"status": "InvalidStatus"},
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+
     # Public issue listing and detail tests
 
     def test_guest_can_view_issue_list(self):

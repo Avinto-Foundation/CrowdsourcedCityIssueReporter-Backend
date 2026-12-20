@@ -1,6 +1,7 @@
-
 from datetime import timedelta
 import math
+
+from .pagination import IssueMapPagination
 
 from django.conf import settings
 from django.db import models, transaction
@@ -35,6 +36,7 @@ from .models import (
 from .serializers import (
     IssueSerializer,
     PublicIssueSerializer,
+    IssueMapSerializer,
     IssueImageSerializer,
     IssueAssignmentSerializer,
     IssueCommentSerializer,
@@ -167,6 +169,32 @@ class IssueListView(generics.ListAPIView):
         status_value = self.request.query_params.get('status')
         sort_by = self.request.query_params.get('sort', 'newest')
 
+        # Validate filter IDs
+        filter_ids = {
+            'category': category_id,
+            'district': district_id,
+            'municipality': municipality_id,
+            'ward': ward_id,
+        }
+
+        for filter_name, filter_value in filter_ids.items():
+            if filter_value is not None:
+                if not filter_value.isdigit() or int(filter_value) <= 0:
+                    raise ValidationError(
+                        f"Invalid {filter_name} ID."
+                    )
+
+        # Validate issue status
+        if status_value is not None:
+            allowed_statuses = [
+                choice[0]
+                for choice in Issue._meta.get_field('status').choices
+            ]
+
+            if status_value not in allowed_statuses:
+                raise ValidationError("Invalid issue status.")
+
+        # Apply filters
         if category_id:
             queryset = queryset.filter(category_id=category_id)
 
@@ -192,6 +220,7 @@ class IssueListView(generics.ListAPIView):
                 Q(description__icontains=search_query)
             )
 
+        # Apply sorting
         if sort_by == 'oldest':
             queryset = queryset.order_by('created_at')
 
@@ -216,6 +245,121 @@ class IssueListView(generics.ListAPIView):
 
         else:
             queryset = queryset.order_by('-created_at')
+
+        return queryset
+
+
+class IssueMapView(generics.ListAPIView):
+    serializer_class = IssueMapSerializer
+    permission_classes = [AllowAny]
+    pagination_class = IssueMapPagination
+
+    def get_queryset(self):
+        queryset = Issue.objects.select_related(
+            'category',
+            'ward',
+            'ward__municipality',
+            'ward__municipality__district',
+        ).order_by('-created_at')
+
+        category_id = self.request.query_params.get('category')
+        district_id = self.request.query_params.get('district')
+        municipality_id = self.request.query_params.get('municipality')
+        ward_id = self.request.query_params.get('ward')
+        status_value = self.request.query_params.get('status')
+
+        # Validate filter IDs
+        filter_ids = {
+            'category': category_id,
+            'district': district_id,
+            'municipality': municipality_id,
+            'ward': ward_id,
+        }
+
+        for filter_name, filter_value in filter_ids.items():
+            if filter_value is not None:
+                if not filter_value.isdigit() or int(filter_value) <= 0:
+                    raise ValidationError(
+                        f"Invalid {filter_name} ID."
+                    )
+
+        # Validate issue status
+        if status_value is not None:
+            allowed_statuses = [
+                choice[0]
+                for choice in Issue._meta.get_field('status').choices
+            ]
+
+            if status_value not in allowed_statuses:
+                raise ValidationError("Invalid issue status.")
+
+        # Filter by category
+        if category_id:
+            queryset = queryset.filter(category_id=category_id)
+
+        # Filter by district
+        if district_id:
+            queryset = queryset.filter(
+                ward__municipality__district_id=district_id
+            )
+
+        # Filter by municipality
+        if municipality_id:
+            queryset = queryset.filter(
+                ward__municipality_id=municipality_id
+            )
+
+        # Filter by ward
+        if ward_id:
+            queryset = queryset.filter(ward_id=ward_id)
+
+        # Filter by status
+        if status_value:
+            queryset = queryset.filter(status=status_value)
+
+        # Filter by visible map area
+        bounds = ['min_lat', 'max_lat', 'min_lng', 'max_lng']
+
+        supplied_bounds = {
+            key: self.request.query_params.get(key)
+            for key in bounds
+        }
+
+        if any(value is not None for value in supplied_bounds.values()):
+            if any(value is None for value in supplied_bounds.values()):
+                raise ValidationError(
+                    "All four map boundary parameters are required."
+                )
+
+            try:
+                min_lat = float(supplied_bounds['min_lat'])
+                max_lat = float(supplied_bounds['max_lat'])
+                min_lng = float(supplied_bounds['min_lng'])
+                max_lng = float(supplied_bounds['max_lng'])
+
+            except (TypeError, ValueError):
+                raise ValidationError(
+                    "Map boundary parameters must be valid numbers."
+                )
+
+            if not (
+                -90 <= min_lat <= 90
+                and -90 <= max_lat <= 90
+                and -180 <= min_lng <= 180
+                and -180 <= max_lng <= 180
+                and min_lat <= max_lat
+                and min_lng <= max_lng
+            ):
+                raise ValidationError(
+                    "Invalid map boundary values."
+                )
+
+            queryset = queryset.filter(
+                latitude__gte=min_lat,
+                latitude__lte=max_lat,
+                longitude__gte=min_lng,
+                longitude__lte=max_lng,
+            )
 
         return queryset
 

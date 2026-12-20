@@ -81,6 +81,38 @@ class PublicIssueSerializer(serializers.ModelSerializer):
         return round(float(obj.longitude), 2)
 
 
+
+class IssueMapSerializer(serializers.ModelSerializer):
+    category = serializers.SerializerMethodField()
+    latitude = serializers.SerializerMethodField()
+    longitude = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Issue
+        fields = [
+            'id',
+            'title',
+            'category',
+            'status',
+            'priority',
+            'latitude',
+            'longitude',
+            'created_at',
+        ]
+
+    def get_category(self, obj):
+        return {
+            'id': obj.category.id,
+            'name_en': obj.category.category_name_en,
+            'name_ne': obj.category.category_name_ne,
+        }
+
+    def get_latitude(self, obj):
+        return round(float(obj.latitude), 3)
+
+    def get_longitude(self, obj):
+        return round(float(obj.longitude), 3)
+
 class IssueAssignmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Issue
