@@ -1,11 +1,30 @@
+
 from rest_framework import generics
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
+
 from .models import District, Municipality, Ward
 from .serializers import (
     DistrictSerializer,
     MunicipalitySerializer,
     WardSerializer,
 )
+
+
+def validate_positive_id(value, parameter_name):
+    try:
+        validated_id = int(value)
+    except (TypeError, ValueError):
+        raise ValidationError({
+            parameter_name: "A valid positive integer is required."
+        })
+
+    if validated_id <= 0:
+        raise ValidationError({
+            parameter_name: "A valid positive integer is required."
+        })
+
+    return validated_id
 
 
 class DistrictListView(generics.ListAPIView):
@@ -26,6 +45,10 @@ class MunicipalityListView(generics.ListAPIView):
         district_id = self.request.query_params.get('district_id')
 
         if district_id:
+            district_id = validate_positive_id(
+                district_id,
+                'district_id'
+            )
             queryset = queryset.filter(district_id=district_id)
 
         return queryset
@@ -46,6 +69,10 @@ class WardListView(generics.ListAPIView):
         )
 
         if municipality_id:
+            municipality_id = validate_positive_id(
+                municipality_id,
+                'municipality_id'
+            )
             queryset = queryset.filter(
                 municipality_id=municipality_id
             )
