@@ -199,3 +199,51 @@ class GeographyAPITests(APITestCase):
             ward_data['district_name_ne'],
             "काठमाडौं"
         )
+
+    def test_municipality_filter_rejects_non_numeric_district_id(self):
+        self.client.raise_request_exception = False
+
+        response = self.client.get(
+            reverse('municipality-list'),
+            {'district_id': 'abc'}
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_municipality_filter_rejects_negative_district_id(self):
+        response = self.client.get(
+            reverse('municipality-list'),
+            {'district_id': '-1'}
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_ward_filter_rejects_non_numeric_municipality_id(self):
+        self.client.raise_request_exception = False
+
+        response = self.client.get(
+            reverse('ward-list'),
+            {'municipality_id': 'abc'}
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_ward_filter_rejects_negative_municipality_id(self):
+        response = self.client.get(
+            reverse('ward-list'),
+            {'municipality_id': '-1'}
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
