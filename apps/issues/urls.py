@@ -5,6 +5,7 @@ from .views import (
     IssueCreateView,
     IssueDuplicateCheckView,
     IssueListView,
+    IssueMapView,
     IssueDetailView,
     IssueUpdateDeleteView,
     IssueVoteView,
@@ -29,6 +30,7 @@ from .views import (
 
 urlpatterns = [
     path('', IssueListView.as_view(), name='issue-list'),
+    path('map/', IssueMapView.as_view(), name='issue-map'),
 
     path(
         'dashboard/',
