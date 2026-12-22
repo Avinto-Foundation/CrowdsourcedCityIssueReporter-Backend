@@ -4185,6 +4185,244 @@ class IssueImageUploadTests(APITestCase):
             "image/png"
         )
 
+    def test_image_larger_than_five_mb_is_rejected(self):
+        image_buffer = BytesIO()
+
+        image = Image.effect_noise(
+            (3000, 3000),
+            100
+        ).convert("RGB")
+
+        image.save(image_buffer, format="PNG")
+        image_data = image_buffer.getvalue()
+
+        self.assertGreater(
+            len(image_data),
+            5 * 1024 * 1024
+        )
+
+        large_image = SimpleUploadedFile(
+            "large_test.png",
+            image_data,
+            content_type="image/png"
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": large_image,
+                "image_type": "Reporter",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(
+            IssueImage.objects.filter(
+                issue=self.issue
+            ).count(),
+            0
+        )
+
+    def create_progress_user(
+        self,
+        role_name,
+        username,
+        municipality=None,
+        district=None
+    ):
+        role = Role.objects.get(role_name=role_name)
+
+        return User.objects.create_user(
+            username=username,
+            email=f"{username}@example.com",
+            password="TestPassword123!",
+            full_name=username,
+            role=role,
+            municipality=municipality,
+            district=district
+        )
+
+    def test_assigned_staff_can_upload_progress_image(self):
+        staff = self.create_progress_user(
+            "Municipality Staff",
+            "progressstaff",
+            municipality=self.municipality
+        )
+
+        self.issue.assigned_to = staff
+        self.issue.save()
+
+        self.client.force_authenticate(user=staff)
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image(),
+                "image_type": "Progress",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        self.assertEqual(
+            IssueImage.objects.filter(
+                issue=self.issue,
+                image_type="Progress"
+            ).count(),
+            1
+        )
+
+    def test_unassigned_staff_cannot_upload_progress_image(self):
+        staff = self.create_progress_user(
+            "Municipality Staff",
+            "unassignedprogressstaff",
+            municipality=self.municipality
+        )
+
+        self.client.force_authenticate(user=staff)
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image(),
+                "image_type": "Progress",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_district_admin_can_upload_progress_image_in_own_district(self):
+        admin = self.create_progress_user(
+            "District Admin",
+            "progressdistrictadmin",
+            district=self.district
+        )
+
+        self.client.force_authenticate(user=admin)
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image(),
+                "image_type": "Progress",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+    def test_district_admin_cannot_upload_progress_image_outside_district(self):
+        other_district = District.objects.create(
+            district_name="Other Image District"
+        )
+
+        admin = self.create_progress_user(
+            "District Admin",
+            "otherprogressadmin",
+            district=other_district
+        )
+
+        self.client.force_authenticate(user=admin)
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image(),
+                "image_type": "Progress",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_superadmin_can_upload_progress_image(self):
+        superadmin = self.create_progress_user(
+            "Superadmin",
+            "progresssuperadmin"
+        )
+
+        self.client.force_authenticate(user=superadmin)
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image(),
+                "image_type": "Progress",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+    def test_progress_images_are_limited_to_three(self):
+        staff = self.create_progress_user(
+            "Municipality Staff",
+            "progresslimitstaff",
+            municipality=self.municipality
+        )
+
+        self.issue.assigned_to = staff
+        self.issue.save()
+
+        image_data = self.get_test_image().read()
+
+        for number in range(3):
+            IssueImage.objects.create(
+                issue=self.issue,
+                uploaded_by=staff,
+                image_data=image_data,
+                file_name=f"progress{number}.png",
+                content_type="image/png",
+                image_type="Progress"
+            )
+
+        self.client.force_authenticate(user=staff)
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image(),
+                "image_type": "Progress",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(
+            IssueImage.objects.filter(
+                issue=self.issue,
+                image_type="Progress"
+            ).count(),
+            3
+        )
 
 class IssueDuplicateCheckTests(APITestCase):
 
