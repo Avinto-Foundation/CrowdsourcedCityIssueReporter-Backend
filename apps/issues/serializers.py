@@ -1,6 +1,6 @@
 
 from rest_framework import serializers
-
+from apps.geography.serializers import WardSerializer
 from .models import (
     Issue,
     IssueImage,
@@ -13,10 +13,14 @@ from .models import (
     IssueFeedback,
 )
 
-
 class IssueSerializer(serializers.ModelSerializer):
     vote_count = serializers.IntegerField(
         source='votes.count',
+        read_only=True
+    )
+
+    ward_details = WardSerializer(
+        source='ward',
         read_only=True
     )
 
@@ -26,6 +30,7 @@ class IssueSerializer(serializers.ModelSerializer):
             'id',
             'category',
             'ward',
+            'ward_details',
             'title',
             'description',
             'latitude',
@@ -59,12 +64,18 @@ class PublicIssueSerializer(serializers.ModelSerializer):
     latitude = serializers.SerializerMethodField()
     longitude = serializers.SerializerMethodField()
 
+    ward_details = WardSerializer(
+        source='ward',
+        read_only=True
+    )
+
     class Meta:
         model = Issue
         fields = [
             'id',
             'category',
             'ward',
+            'ward_details',
             'title',
             'description',
             'latitude',

@@ -37,6 +37,7 @@ class MunicipalitySerializer(serializers.ModelSerializer):
         ]
 
 
+
 class WardSerializer(serializers.ModelSerializer):
     municipality_name = serializers.CharField(
         source='municipality.municipality_name',
@@ -45,6 +46,11 @@ class WardSerializer(serializers.ModelSerializer):
 
     municipality_name_ne = serializers.CharField(
         source='municipality.municipality_name_ne',
+        read_only=True
+    )
+
+    district = serializers.IntegerField(
+        source='municipality.district.id',
         read_only=True
     )
 
@@ -62,10 +68,11 @@ class WardSerializer(serializers.ModelSerializer):
         model = Ward
         fields = [
             'id',
+            'ward_number',
             'municipality',
             'municipality_name',
             'municipality_name_ne',
+            'district',
             'district_name',
             'district_name_ne',
-            'ward_number',
         ]
