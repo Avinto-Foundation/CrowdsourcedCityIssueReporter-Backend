@@ -159,7 +159,9 @@ class IssueListView(generics.ListAPIView):
     permission_classes = [AllowAny]
 
     def get_queryset(self):
-        queryset = Issue.objects.all().order_by('-created_at')
+        queryset = Issue.objects.select_related(
+            'ward__municipality__district'
+        ).order_by('-created_at')
 
         category_id = self.request.query_params.get('category')
         district_id = self.request.query_params.get('district')
@@ -365,7 +367,9 @@ class IssueMapView(generics.ListAPIView):
 
 
 class IssueDetailView(generics.RetrieveAPIView):
-    queryset = Issue.objects.all()
+    queryset = Issue.objects.select_related(
+        'ward__municipality__district'
+    )
     serializer_class = PublicIssueSerializer
     permission_classes = [AllowAny]
 
@@ -376,7 +380,11 @@ class IssueUpdateDeleteView(generics.RetrieveUpdateDestroyAPIView):
     http_method_names = ['get', 'put', 'patch', 'delete']
 
     def get_queryset(self):
-        return Issue.objects.filter(user=self.request.user)
+        return Issue.objects.filter(
+            user=self.request.user
+        ).select_related(
+            'ward__municipality__district'
+        )
 
     def get_object(self):
         issue = super().get_object()

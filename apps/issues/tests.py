@@ -24,6 +24,7 @@ from apps.issues.models import (
 )
 
 
+
 class IssueCreationTests(APITestCase):
 
     def setUp(self):
@@ -60,12 +61,14 @@ class IssueCreationTests(APITestCase):
         )
 
         self.district = District.objects.create(
-            district_name="Test District"
+            district_name="Test District",
+            district_name_ne="परीक्षण जिल्ला",
         )
 
         self.municipality = Municipality.objects.create(
             district=self.district,
             municipality_name="Test Municipality",
+            municipality_name_ne="परीक्षण नगरपालिका",
         )
 
         self.ward = Ward.objects.create(
@@ -468,7 +471,6 @@ class IssueCreationTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["vote_count"], 0)
 
-
     # Issue map API tests
 
     def test_guest_can_view_issue_map(self):
@@ -563,7 +565,6 @@ class IssueCreationTests(APITestCase):
             self.category.id,
         )
 
-    
     def test_issue_map_returns_100_issues_by_default(self):
         Issue.objects.bulk_create([
             Issue(
@@ -609,7 +610,6 @@ class IssueCreationTests(APITestCase):
         self.assertEqual(len(response.data["results"]), 500)
         self.assertIsNotNone(response.data["next"])
 
-    
     def test_issue_map_filters_by_visible_map_area(self):
         Issue.objects.create(
             user=self.user,
@@ -693,7 +693,6 @@ class IssueCreationTests(APITestCase):
             response.status_code,
             status.HTTP_400_BAD_REQUEST,
         )
-
 
     def test_issue_map_filters_by_district(self):
         Issue.objects.create(
@@ -870,7 +869,6 @@ class IssueCreationTests(APITestCase):
             status.HTTP_400_BAD_REQUEST,
         )
 
-
     # Public issue listing and detail tests
 
     def test_guest_can_view_issue_list(self):
@@ -894,7 +892,29 @@ class IssueCreationTests(APITestCase):
         self.assertEqual(public_issue["latitude"], 27.72)
         self.assertEqual(public_issue["longitude"], 85.32)
 
-        # Exact coordinates must remain unchanged in the database.
+        ward_details = public_issue["ward_details"]
+
+        self.assertEqual(ward_details["id"], self.ward.id)
+        self.assertEqual(ward_details["ward_number"], 1)
+        self.assertEqual(ward_details["municipality"], self.municipality.id)
+        self.assertEqual(
+            ward_details["municipality_name"],
+            "Test Municipality",
+        )
+        self.assertEqual(
+            ward_details["municipality_name_ne"],
+            "परीक्षण नगरपालिका",
+        )
+        self.assertEqual(ward_details["district"], self.district.id)
+        self.assertEqual(
+            ward_details["district_name"],
+            "Test District",
+        )
+        self.assertEqual(
+            ward_details["district_name_ne"],
+            "परीक्षण जिल्ला",
+        )
+
         issue.refresh_from_db()
         self.assertEqual(float(issue.latitude), 27.7172)
         self.assertEqual(float(issue.longitude), 85.3240)
@@ -919,7 +939,29 @@ class IssueCreationTests(APITestCase):
         self.assertEqual(response.data["latitude"], 27.72)
         self.assertEqual(response.data["longitude"], 85.32)
 
-        # Exact coordinates must remain unchanged in the database.
+        ward_details = response.data["ward_details"]
+
+        self.assertEqual(ward_details["id"], self.ward.id)
+        self.assertEqual(ward_details["ward_number"], 1)
+        self.assertEqual(ward_details["municipality"], self.municipality.id)
+        self.assertEqual(
+            ward_details["municipality_name"],
+            "Test Municipality",
+        )
+        self.assertEqual(
+            ward_details["municipality_name_ne"],
+            "परीक्षण नगरपालिका",
+        )
+        self.assertEqual(ward_details["district"], self.district.id)
+        self.assertEqual(
+            ward_details["district_name"],
+            "Test District",
+        )
+        self.assertEqual(
+            ward_details["district_name_ne"],
+            "परीक्षण जिल्ला",
+        )
+
         issue.refresh_from_db()
         self.assertEqual(float(issue.latitude), 27.7172)
         self.assertEqual(float(issue.longitude), 85.3240)
