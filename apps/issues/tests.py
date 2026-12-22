@@ -3309,6 +3309,80 @@ class IssueDashboardTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["total_issues"], 2)
 
+    def test_municipality_staff_cannot_see_other_municipality_in_same_district(self):
+        municipality_c = Municipality.objects.create(
+            district=self.district_a,
+            municipality_name="Dashboard Municipality C"
+        )
+
+        ward_c = Ward.objects.create(
+            municipality=municipality_c,
+            ward_number=1
+        )
+
+        self.create_issue(
+            "Dashboard Issue C1",
+            ward_c,
+            "Submitted",
+            "Medium"
+        )
+
+        # Municipality Staff should only see Municipality A.
+        self.client.force_authenticate(user=self.municipality_staff)
+
+        staff_response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(
+            staff_response.status_code,
+            status.HTTP_200_OK
+        )
+        self.assertEqual(staff_response.data["total_issues"], 2)
+
+        # District Admin should see both municipalities in District A.
+        self.client.force_authenticate(user=self.district_admin)
+
+        admin_response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(
+            admin_response.status_code,
+            status.HTTP_200_OK
+        )
+        self.assertEqual(admin_response.data["total_issues"], 3)
+
+    def test_dashboard_location_statistics_respect_geographic_scope(self):
+        municipality_c = Municipality.objects.create(
+            district=self.district_a,
+            municipality_name="Dashboard Municipality C"
+        )
+
+        ward_c = Ward.objects.create(
+            municipality=municipality_c,
+            ward_number=1
+        )
+
+        self.create_issue(
+            "Dashboard Issue C1",
+            ward_c,
+            "Submitted",
+            "Medium"
+        )
+
+        self.client.force_authenticate(user=self.municipality_staff)
+
+        response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertEqual(len(response.data["district_counts"]), 1)
+        self.assertEqual(len(response.data["municipality_counts"]), 1)
+        self.assertEqual(len(response.data["ward_counts"]), 1)
+
+        self.assertEqual(
+            response.data["municipality_counts"][0]
+            ["ward__municipality__municipality_name"],
+            "Dashboard Municipality A"
+        )
+
     def test_registered_user_cannot_access_dashboard(self):
         self.client.force_authenticate(user=self.reporter)
 
@@ -3385,6 +3459,95 @@ class IssueDashboardTests(APITestCase):
         self.assertEqual(
             response.data["feedback"]["average_rating"], 4.0
         )
+
+    def test_dashboard_feedback_statistics_respect_geographic_scope(self):
+        self.IssueFeedback.objects.create(
+            issue=self.issue_a2,
+            user=self.reporter,
+            rating=4,
+            comment="District A feedback."
+        )
+
+        self.IssueFeedback.objects.create(
+            issue=self.issue_b1,
+            user=self.reporter,
+            rating=2,
+            comment="District B feedback."
+        )
+
+        # Municipality Staff should only see feedback for Municipality A.
+        self.client.force_authenticate(user=self.municipality_staff)
+
+        staff_response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(staff_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            staff_response.data["feedback"]["total_feedback"], 1
+        )
+
+        # District Admin should only see feedback for District A.
+        self.client.force_authenticate(user=self.district_admin)
+
+        admin_response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(admin_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            admin_response.data["feedback"]["total_feedback"], 1
+        )
+
+        # Superadmin should see feedback from both districts.
+        self.client.force_authenticate(user=self.superadmin)
+
+        superadmin_response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(
+            superadmin_response.data["feedback"]["total_feedback"], 2
+        )
+
+    def test_admin_without_district_cannot_access_dashboard(self):
+        unassigned_admin = User.objects.create_user(
+            username="unassigneddashboardadmin",
+            email="unassigneddashboardadmin@example.com",
+            password="TestPassword123!",
+            full_name="Unassigned Dashboard Admin",
+            role=self.admin_role
+        )
+
+        self.client.force_authenticate(user=unassigned_admin)
+
+        response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+        self.assertEqual(
+            response.data["detail"],
+            "No district assigned to this account."
+        )
+
+    def test_staff_without_municipality_cannot_access_dashboard(self):
+        unassigned_staff = User.objects.create_user(
+            username="unassigneddashboardstaff",
+            email="unassigneddashboardstaff@example.com",
+            password="TestPassword123!",
+            full_name="Unassigned Dashboard Staff",
+            role=self.staff_role
+        )
+
+        self.client.force_authenticate(user=unassigned_staff)
+
+        response = self.client.get(self.dashboard_url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+        self.assertEqual(
+            response.data["detail"],
+            "No municipality assigned to this account."
+        )
+
 
     def test_weekly_filter_returns_current_week_issues(self):
         self.client.force_authenticate(user=self.superadmin)
