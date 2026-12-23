@@ -2857,12 +2857,16 @@ class IssueReopeningAndFeedbackTests(APITestCase):
         self.assertEqual(history.previous_status, "Resolved")
         self.assertEqual(history.changed_by, self.district_admin)
 
-        self.assertTrue(
-            IssueNotification.objects.filter(
-                issue=self.issue,
-                recipient=self.reporter
-            ).exists()
+        notification = IssueNotification.objects.get(
+            issue=self.issue,
+            recipient=self.reporter
         )
+
+        self.assertEqual(
+            notification.message,
+            f"Your reopening request for issue #{self.issue.id} has been approved."
+        )
+        self.assertFalse(notification.is_read)
 
     def test_district_admin_can_reject_reopening_request(self):
         reopen_request = self.create_reopen_request()
@@ -2892,12 +2896,16 @@ class IssueReopeningAndFeedbackTests(APITestCase):
         self.assertEqual(self.issue.status, "Resolved")
         self.assertEqual(reopen_request.status, "Rejected")
 
-        self.assertTrue(
-            IssueNotification.objects.filter(
-                issue=self.issue,
-                recipient=self.reporter
-            ).exists()
+        notification = IssueNotification.objects.get(
+            issue=self.issue,
+            recipient=self.reporter
         )
+
+        self.assertEqual(
+            notification.message,
+            f"Your reopening request for issue #{self.issue.id} has been rejected."
+        )
+        self.assertFalse(notification.is_read)
 
     def test_district_admin_cannot_review_request_outside_own_district(self):
         other_issue = Issue.objects.create(
