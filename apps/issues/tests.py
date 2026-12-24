@@ -7720,3 +7720,194 @@ class IssueDownvoteTests(APITestCase):
             response.status_code,
             [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
         )
+
+
+class IssueHeatmapTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+
+        self.reporter = User.objects.create_user(
+            username="heatmapreporter",
+            email="heatmapreporter@example.com",
+            password="TestPassword123!",
+            full_name="Heatmap Reporter",
+            role=registered_role,
+        )
+
+        self.district = District.objects.create(district_name="Test District")
+        municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Test Municipality",
+        )
+        self.ward = Ward.objects.create(municipality=municipality, ward_number=1)
+
+        other_district = District.objects.create(district_name="Other District")
+        other_municipality = Municipality.objects.create(
+            district=other_district,
+            municipality_name="Other Municipality",
+        )
+        self.other_ward = Ward.objects.create(
+            municipality=other_municipality,
+            ward_number=1,
+        )
+
+        def create_category(name):
+            return Category.objects.create(
+                category_name_en=name,
+                category_name_ne=name,
+                description_en=name,
+                description_ne=name,
+                is_active=True,
+            )
+
+        self.road = create_category("Road Damage")
+        self.waste = create_category("Waste")
+
+        # Two issues about 100 m apart share a 2-decimal cell (27.72, 85.32).
+        self.first = self.create_issue(27.7172, 85.3240)
+        self.second = self.create_issue(27.7181, 85.3238)
+        # A separate cell (27.67, 85.32) in another district and category.
+        self.third = self.create_issue(
+            27.6702,
+            85.3201,
+            category=self.waste,
+            ward=self.other_ward,
+            status="Resolved",
+        )
+
+        self.url = reverse("issue-heatmap")
+
+    def create_issue(self, latitude, longitude, category=None, ward=None,
+                     **extra):
+        return Issue.objects.create(
+            user=self.reporter,
+            category=category or self.road,
+            ward=ward or self.ward,
+            title="Heatmap issue",
+            description="Test description",
+            latitude=latitude,
+            longitude=longitude,
+            **extra,
+        )
+
+    def cells(self, response):
+        return {
+            (point["latitude"], point["longitude"]): point["count"]
+            for point in response.data["points"]
+        }
+
+    def test_nearby_issues_are_grouped_into_cells(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["precision"], 2)
+        self.assertEqual(
+            self.cells(response),
+            {(27.72, 85.32): 2, (27.67, 85.32): 1},
+        )
+        self.assertEqual(response.data["total_issues"], 3)
+        self.assertEqual(response.data["max_count"], 2)
+        self.assertEqual(response.data["points"][0]["count"], 2)
+
+    def test_precision_controls_cell_size(self):
+        fine = self.client.get(self.url, {"precision": "3"})
+        coarse = self.client.get(self.url, {"precision": "1"})
+
+        self.assertEqual(len(fine.data["points"]), 3)
+        self.assertEqual(self.cells(coarse), {(27.7, 85.3): 3})
+
+    def test_exact_coordinates_are_never_returned(self):
+        response = self.client.get(self.url)
+
+        for point in response.data["points"]:
+            self.assertEqual(point["latitude"], round(point["latitude"], 2))
+            self.assertEqual(point["longitude"], round(point["longitude"], 2))
+            self.assertEqual(set(point), {"latitude", "longitude", "count"})
+
+    def test_hidden_issues_are_excluded(self):
+        self.second.is_hidden = True
+        self.second.save(update_fields=["is_hidden"])
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(self.cells(response)[(27.72, 85.32)], 1)
+        self.assertEqual(response.data["total_issues"], 2)
+
+    def test_category_status_and_area_filters(self):
+        by_category = self.client.get(self.url, {"category": self.waste.id})
+        by_status = self.client.get(self.url, {"status": "Submitted"})
+        by_district = self.client.get(self.url, {"district": self.district.id})
+
+        self.assertEqual(self.cells(by_category), {(27.67, 85.32): 1})
+        self.assertEqual(self.cells(by_status), {(27.72, 85.32): 2})
+        self.assertEqual(self.cells(by_district), {(27.72, 85.32): 2})
+
+    def test_date_range_filter(self):
+        Issue.objects.filter(pk=self.first.pk).update(
+            created_at=timezone.now() - timedelta(days=30)
+        )
+        today = timezone.localdate()
+
+        recent = self.client.get(
+            self.url,
+            {"date_from": (today - timedelta(days=7)).isoformat()},
+        )
+        older = self.client.get(
+            self.url,
+            {"date_to": (today - timedelta(days=20)).isoformat()},
+        )
+
+        self.assertEqual(recent.data["total_issues"], 2)
+        self.assertEqual(older.data["total_issues"], 1)
+
+    def test_map_supports_date_range_filter(self):
+        Issue.objects.filter(pk=self.first.pk).update(
+            created_at=timezone.now() - timedelta(days=30)
+        )
+        date_from = (timezone.localdate() - timedelta(days=7)).isoformat()
+
+        response = self.client.get(reverse("issue-map"), {"date_from": date_from})
+
+        result_ids = {issue["id"] for issue in response.data["results"]}
+        self.assertEqual(result_ids, {self.second.id, self.third.id})
+
+    def test_map_bounds_filter_applies_to_heatmap(self):
+        response = self.client.get(
+            self.url,
+            {
+                "min_lat": "27.70",
+                "max_lat": "27.75",
+                "min_lng": "85.30",
+                "max_lng": "85.35",
+            },
+        )
+
+        self.assertEqual(self.cells(response), {(27.72, 85.32): 2})
+
+    def test_invalid_parameters_are_rejected(self):
+        for params in [
+            {"precision": "0"},
+            {"precision": "4"},
+            {"precision": "abc"},
+            {"date_from": "24-12-2026"},
+            {"date_from": "2026-12-24", "date_to": "2026-12-01"},
+            {"status": "Unknown"},
+            {"min_lat": "27.7"},
+        ]:
+            response = self.client.get(self.url, params)
+
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_400_BAD_REQUEST,
+                params,
+            )
+
+    def test_empty_result(self):
+        Issue.objects.all().delete()
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.data["points"], [])
+        self.assertEqual(response.data["total_issues"], 0)
+        self.assertEqual(response.data["max_count"], 0)

@@ -170,7 +170,8 @@ All routes are under `/api/`. "Public" means no login is needed.
 |---|---|---|---|
 | GET | `/` | Public | List issues; filters: `category`, `district`, `municipality`, `ward`, `status`, `search`; `sort` = `newest`, `oldest`, `priority`, `most_upvoted`, `recently_updated` |
 | GET | `<id>/` | Public | Issue detail (approximate location) |
-| GET | `map/` | Public | Map markers; same filters plus `min_lat`, `max_lat`, `min_lng`, `max_lng` |
+| GET | `map/` | Public | Map markers; same filters plus `min_lat`, `max_lat`, `min_lng`, `max_lng`, `date_from`, `date_to` (YYYY-MM-DD) |
+| GET | `heatmap/` | Public | Issue counts per grid cell (`points` with `latitude`, `longitude`, `count`, plus `max_count`); map filters plus `precision` 1–3 decimal places (default 2, about 1.1 km) |
 | GET | `mine/` | Registered User | Own submitted issues, newest first (exact location) |
 | GET | `admin/` | District Admin (own district), Superadmin | All issues with reporter, assignee and exact location; public filters plus `assigned_to`, `unassigned=true/false`, `priority`, `inactive_days` (open issues not updated in that many days), `hidden`, `flagged` (has pending flags) |
 | GET | `admin/<id>/` | District Admin (own district), Superadmin, Municipality Staff (own municipality) | Full issue details with reporter, assignee and exact location |
@@ -225,7 +226,7 @@ These are tracked in the project's backend requirements audit:
 
 ## Project Status (24 December 2026)
 
-- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, upvotes and downvotes, comments, flags and flag moderation (hidden issues are removed from public lists, the map and the public detail page, and accept no new votes, comments, flags or follows), comment moderation, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards.
-- **Not started:** heatmap data, API documentation.
+- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, heatmap data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, upvotes and downvotes, comments, flags and flag moderation (hidden issues are removed from public lists, the map and the public detail page, and accept no new votes, comments, flags or follows), comment moderation, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards.
+- **Not started:** API documentation.
 
 See the project's requirements baseline document for the item-by-item status.

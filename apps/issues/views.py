@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 import math
 
 from .pagination import IssueMapPagination
@@ -6,6 +6,7 @@ from .pagination import IssueMapPagination
 from django.conf import settings
 from django.db import models, transaction
 from django.db.models import Q, Count, Avg
+from django.db.models.functions import Round
 from django.utils import timezone
 from django.http import HttpResponse
 
@@ -302,6 +303,139 @@ class IssueListView(generics.ListAPIView):
         )
 
 
+def apply_map_filters(queryset, params):
+    """
+    Apply the map and heatmap filters from query parameters.
+    """
+    category_id = params.get('category')
+    district_id = params.get('district')
+    municipality_id = params.get('municipality')
+    ward_id = params.get('ward')
+    status_value = params.get('status')
+
+    # Validate filter IDs
+    filter_ids = {
+        'category': category_id,
+        'district': district_id,
+        'municipality': municipality_id,
+        'ward': ward_id,
+    }
+
+    for filter_name, filter_value in filter_ids.items():
+        if filter_value is not None:
+            if not filter_value.isdigit() or int(filter_value) <= 0:
+                raise ValidationError(
+                    f"Invalid {filter_name} ID."
+                )
+
+    # Validate issue status
+    if status_value is not None:
+        allowed_statuses = [
+            choice[0]
+            for choice in Issue._meta.get_field('status').choices
+        ]
+
+        if status_value not in allowed_statuses:
+            raise ValidationError("Invalid issue status.")
+
+    # Filter by category
+    if category_id:
+        queryset = queryset.filter(category_id=category_id)
+
+    # Filter by district
+    if district_id:
+        queryset = queryset.filter(
+            ward__municipality__district_id=district_id
+        )
+
+    # Filter by municipality
+    if municipality_id:
+        queryset = queryset.filter(
+            ward__municipality_id=municipality_id
+        )
+
+    # Filter by ward
+    if ward_id:
+        queryset = queryset.filter(ward_id=ward_id)
+
+    # Filter by status
+    if status_value:
+        queryset = queryset.filter(status=status_value)
+
+    # Filter by reporting date range (YYYY-MM-DD, inclusive)
+    date_values = {}
+
+    for name in ['date_from', 'date_to']:
+        value = params.get(name)
+
+        if value is None:
+            continue
+
+        try:
+            date_values[name] = date.fromisoformat(value)
+        except ValueError:
+            raise ValidationError(f"{name} must be a date in YYYY-MM-DD format.")
+
+    if (
+        'date_from' in date_values
+        and 'date_to' in date_values
+        and date_values['date_from'] > date_values['date_to']
+    ):
+        raise ValidationError("date_from cannot be after date_to.")
+
+    if 'date_from' in date_values:
+        queryset = queryset.filter(created_at__date__gte=date_values['date_from'])
+
+    if 'date_to' in date_values:
+        queryset = queryset.filter(created_at__date__lte=date_values['date_to'])
+
+    # Filter by visible map area
+    bounds = ['min_lat', 'max_lat', 'min_lng', 'max_lng']
+
+    supplied_bounds = {
+        key: params.get(key)
+        for key in bounds
+    }
+
+    if any(value is not None for value in supplied_bounds.values()):
+        if any(value is None for value in supplied_bounds.values()):
+            raise ValidationError(
+                "All four map boundary parameters are required."
+            )
+
+        try:
+            min_lat = float(supplied_bounds['min_lat'])
+            max_lat = float(supplied_bounds['max_lat'])
+            min_lng = float(supplied_bounds['min_lng'])
+            max_lng = float(supplied_bounds['max_lng'])
+
+        except (TypeError, ValueError):
+            raise ValidationError(
+                "Map boundary parameters must be valid numbers."
+            )
+
+        if not (
+            -90 <= min_lat <= 90
+            and -90 <= max_lat <= 90
+            and -180 <= min_lng <= 180
+            and -180 <= max_lng <= 180
+            and min_lat <= max_lat
+            and min_lng <= max_lng
+        ):
+            raise ValidationError(
+                "Invalid map boundary values."
+            )
+
+        queryset = queryset.filter(
+            latitude__gte=min_lat,
+            latitude__lte=max_lat,
+            longitude__gte=min_lng,
+            longitude__lte=max_lng,
+        )
+
+    return queryset
+
+
 class IssueMapView(generics.ListAPIView):
     serializer_class = IssueMapSerializer
     permission_classes = [AllowAny]
@@ -317,106 +451,77 @@ class IssueMapView(generics.ListAPIView):
             'ward__municipality__district',
         ).order_by('-created_at')
 
-        category_id = self.request.query_params.get('category')
-        district_id = self.request.query_params.get('district')
-        municipality_id = self.request.query_params.get('municipality')
-        ward_id = self.request.query_params.get('ward')
-        status_value = self.request.query_params.get('status')
+        return apply_map_filters(
+            queryset,
+            self.request.query_params
+        )
 
-        # Validate filter IDs
-        filter_ids = {
-            'category': category_id,
-            'district': district_id,
-            'municipality': municipality_id,
-            'ward': ward_id,
-        }
 
-        for filter_name, filter_value in filter_ids.items():
-            if filter_value is not None:
-                if not filter_value.isdigit() or int(filter_value) <= 0:
-                    raise ValidationError(
-                        f"Invalid {filter_name} ID."
-                    )
+HEATMAP_PRECISION_DEFAULT = 2
+HEATMAP_PRECISION_RANGE = (1, 3)
 
-        # Validate issue status
-        if status_value is not None:
-            allowed_statuses = [
-                choice[0]
-                for choice in Issue._meta.get_field('status').choices
-            ]
 
-            if status_value not in allowed_statuses:
-                raise ValidationError("Invalid issue status.")
+class IssueHeatmapView(APIView):
+    """
+    Public heatmap data: visible issues grouped into grid cells.
 
-        # Filter by category
-        if category_id:
-            queryset = queryset.filter(category_id=category_id)
+    Cells are formed by rounding coordinates to ``precision`` decimal
+    places (2 by default, roughly 1.1 km), so exact locations are never
+    returned.
+    """
+    permission_classes = [AllowAny]
 
-        # Filter by district
-        if district_id:
-            queryset = queryset.filter(
-                ward__municipality__district_id=district_id
+    def get(self, request):
+        precision_value = request.query_params.get(
+            'precision',
+            str(HEATMAP_PRECISION_DEFAULT)
+        )
+        minimum, maximum = HEATMAP_PRECISION_RANGE
+
+        if (
+            not precision_value.isdigit()
+            or not minimum <= int(precision_value) <= maximum
+        ):
+            raise ValidationError(
+                f"precision must be a whole number from {minimum} "
+                f"to {maximum}."
             )
 
-        # Filter by municipality
-        if municipality_id:
-            queryset = queryset.filter(
-                ward__municipality_id=municipality_id
-            )
+        precision = int(precision_value)
 
-        # Filter by ward
-        if ward_id:
-            queryset = queryset.filter(ward_id=ward_id)
+        queryset = apply_map_filters(
+            Issue.objects.filter(is_hidden=False),
+            request.query_params
+        )
 
-        # Filter by status
-        if status_value:
-            queryset = queryset.filter(status=status_value)
+        cells = queryset.annotate(
+            cell_latitude=Round('latitude', precision=precision),
+            cell_longitude=Round('longitude', precision=precision),
+        ).values(
+            'cell_latitude',
+            'cell_longitude',
+        ).annotate(
+            count=Count('id')
+        ).order_by('-count', 'cell_latitude', 'cell_longitude')
 
-        # Filter by visible map area
-        bounds = ['min_lat', 'max_lat', 'min_lng', 'max_lng']
+        points = [
+            {
+                'latitude': round(float(cell['cell_latitude']), precision),
+                'longitude': round(float(cell['cell_longitude']), precision),
+                'count': cell['count'],
+            }
+            for cell in cells
+        ]
 
-        supplied_bounds = {
-            key: self.request.query_params.get(key)
-            for key in bounds
-        }
-
-        if any(value is not None for value in supplied_bounds.values()):
-            if any(value is None for value in supplied_bounds.values()):
-                raise ValidationError(
-                    "All four map boundary parameters are required."
-                )
-
-            try:
-                min_lat = float(supplied_bounds['min_lat'])
-                max_lat = float(supplied_bounds['max_lat'])
-                min_lng = float(supplied_bounds['min_lng'])
-                max_lng = float(supplied_bounds['max_lng'])
-
-            except (TypeError, ValueError):
-                raise ValidationError(
-                    "Map boundary parameters must be valid numbers."
-                )
-
-            if not (
-                -90 <= min_lat <= 90
-                and -90 <= max_lat <= 90
-                and -180 <= min_lng <= 180
-                and -180 <= max_lng <= 180
-                and min_lat <= max_lat
-                and min_lng <= max_lng
-            ):
-                raise ValidationError(
-                    "Invalid map boundary values."
-                )
-
-            queryset = queryset.filter(
-                latitude__gte=min_lat,
-                latitude__lte=max_lat,
-                longitude__gte=min_lng,
-                longitude__lte=max_lng,
-            )
-
-        return queryset
+        return Response({
+            'precision': precision,
+            'total_issues': sum(point['count'] for point in points),
+            'max_count': max(
+                (point['count'] for point in points),
+                default=0
+            ),
+            'points': points,
+        })
 
 
 class MyIssueListView(generics.ListAPIView):
