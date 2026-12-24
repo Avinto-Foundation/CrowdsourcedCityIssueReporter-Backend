@@ -56,6 +56,11 @@ from .permissions import (
 )
 
 
+def with_vote_count(queryset):
+    # Count votes in the same query instead of once per issue.
+    return queryset.annotate(vote_count=Count('votes'))
+
+
 class IssueCreateView(generics.CreateAPIView):
     queryset = Issue.objects.all()
     serializer_class = IssueSerializer
@@ -105,7 +110,10 @@ class IssueDuplicateCheckView(APIView):
             111320 * max(abs(math.cos(math.radians(latitude))), 0.000001)
         )
 
-        candidates = Issue.objects.filter(
+        candidates = with_vote_count(Issue.objects.select_related(
+            'category',
+            'ward__municipality__district'
+        )).filter(
             category_id=category_id,
             latitude__gte=latitude - latitude_delta,
             latitude__lte=latitude + latitude_delta,
@@ -160,10 +168,10 @@ class IssueListView(generics.ListAPIView):
     permission_classes = [AllowAny]
 
     def get_queryset(self):
-        queryset = Issue.objects.select_related(
+        queryset = with_vote_count(Issue.objects.select_related(
             'category',
             'ward__municipality__district'
-        ).order_by('-created_at')
+        )).order_by('-created_at')
 
         category_id = self.request.query_params.get('category')
         district_id = self.request.query_params.get('district')
@@ -243,9 +251,7 @@ class IssueListView(generics.ListAPIView):
             queryset = queryset.order_by('-updated_at')
 
         elif sort_by == 'most_upvoted':
-            queryset = queryset.annotate(
-                vote_count=models.Count('votes')
-            ).order_by('-vote_count', '-created_at')
+            queryset = queryset.order_by('-vote_count', '-created_at')
 
         else:
             queryset = queryset.order_by('-created_at')
@@ -369,10 +375,10 @@ class IssueMapView(generics.ListAPIView):
 
 
 class IssueDetailView(generics.RetrieveAPIView):
-    queryset = Issue.objects.select_related(
+    queryset = with_vote_count(Issue.objects.select_related(
         'category',
         'ward__municipality__district'
-    )
+    ))
     serializer_class = PublicIssueSerializer
     permission_classes = [AllowAny]
 
@@ -383,12 +389,12 @@ class IssueUpdateDeleteView(generics.RetrieveUpdateDestroyAPIView):
     http_method_names = ['get', 'put', 'patch', 'delete']
 
     def get_queryset(self):
-        return Issue.objects.filter(
+        return with_vote_count(Issue.objects.filter(
             user=self.request.user
         ).select_related(
             'category',
             'ward__municipality__district'
-        )
+        ))
 
     def get_object(self):
         issue = super().get_object()

@@ -3,6 +3,8 @@ from PIL import Image
 from datetime import timedelta
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.urls import reverse
 
@@ -452,6 +454,81 @@ class IssueCreationTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["results"][0]["vote_count"], 1)
+
+    def create_issues_with_votes(self, count):
+        voter = User.objects.create_user(
+            username=f"voter{count}",
+            email=f"voter{count}@example.com",
+            password="TestPassword123!",
+            full_name="Voter",
+            role=self.registered_role,
+        )
+
+        for number in range(count):
+            issue = Issue.objects.create(
+                user=self.user,
+                category=self.category,
+                ward=self.ward,
+                title=f"Issue {number}",
+                description="Test description",
+                latitude=27.7172,
+                longitude=85.3240,
+            )
+
+            IssueVote.objects.create(issue=issue, user=self.user)
+            IssueVote.objects.create(issue=issue, user=voter)
+
+    def count_issue_list_queries(self, params=None):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(reverse("issue-list"), params or {})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return len(queries), response
+
+    def test_issue_list_query_count_does_not_grow_with_issues(self):
+        self.create_issues_with_votes(2)
+        small_query_count, response = self.count_issue_list_queries()
+
+        self.assertEqual(len(response.data["results"]), 2)
+
+        self.create_issues_with_votes(4)
+        large_query_count, response = self.count_issue_list_queries()
+
+        self.assertEqual(len(response.data["results"]), 6)
+        self.assertEqual(small_query_count, large_query_count)
+
+    def test_issue_list_returns_correct_vote_counts_for_each_issue(self):
+        self.create_issues_with_votes(3)
+
+        query_count, response = self.count_issue_list_queries()
+
+        for public_issue in response.data["results"]:
+            self.assertEqual(public_issue["vote_count"], 2)
+
+    def test_most_upvoted_sort_uses_vote_counts(self):
+        self.create_issues_with_votes(1)
+
+        popular_issue = Issue.objects.get(title="Issue 0")
+        quiet_issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Quiet issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        query_count, response = self.count_issue_list_queries(
+            {"sort": "most_upvoted"}
+        )
+
+        results = response.data["results"]
+
+        self.assertEqual(results[0]["id"], popular_issue.id)
+        self.assertEqual(results[0]["vote_count"], 2)
+        self.assertEqual(results[1]["id"], quiet_issue.id)
+        self.assertEqual(results[1]["vote_count"], 0)
 
     def test_issue_vote_count_is_zero_by_default(self):
         issue = Issue.objects.create(

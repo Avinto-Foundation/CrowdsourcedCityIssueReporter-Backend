@@ -26,6 +26,17 @@ ALLOWED_IMAGE_CONTENT_TYPES = [
 ]
 
 
+def get_vote_count(issue):
+    # List and detail querysets annotate vote_count in the main query.
+    # Fall back to counting for single issues that were not annotated.
+    annotated_count = getattr(issue, 'vote_count', None)
+
+    if annotated_count is not None:
+        return annotated_count
+
+    return issue.votes.count()
+
+
 def get_category_details(issue):
     return {
         'id': issue.category.id,
@@ -35,10 +46,7 @@ def get_category_details(issue):
 
 
 class IssueSerializer(serializers.ModelSerializer):
-    vote_count = serializers.IntegerField(
-        source='votes.count',
-        read_only=True
-    )
+    vote_count = serializers.SerializerMethodField()
 
     ward_details = WardSerializer(
         source='ward',
@@ -77,6 +85,9 @@ class IssueSerializer(serializers.ModelSerializer):
     def get_category_details(self, obj):
         return get_category_details(obj)
 
+    def get_vote_count(self, obj):
+        return get_vote_count(obj)
+
     def validate_category(self, value):
         if not value.is_active:
             raise serializers.ValidationError(
@@ -86,10 +97,7 @@ class IssueSerializer(serializers.ModelSerializer):
 
 
 class PublicIssueSerializer(serializers.ModelSerializer):
-    vote_count = serializers.IntegerField(
-        source='votes.count',
-        read_only=True
-    )
+    vote_count = serializers.SerializerMethodField()
 
     latitude = serializers.SerializerMethodField()
     longitude = serializers.SerializerMethodField()
@@ -122,6 +130,9 @@ class PublicIssueSerializer(serializers.ModelSerializer):
 
     def get_category_details(self, obj):
         return get_category_details(obj)
+
+    def get_vote_count(self, obj):
+        return get_vote_count(obj)
 
     def get_latitude(self, obj):
         return round(float(obj.latitude), PUBLIC_COORDINATE_DECIMALS)
