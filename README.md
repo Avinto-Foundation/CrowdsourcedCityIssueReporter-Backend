@@ -144,7 +144,7 @@ The tests need a PostgreSQL user that is allowed to create a test database.
 - Users with an unverified email are treated as guests. They can browse, but cannot log in or perform account actions.
 - Emails are printed to the console in development (`EMAIL_BACKEND` is the console backend).
 - Verification emails link to `FRONTEND_URL/verify-email?token=…`. The frontend page sends the token to `GET /api/auth/verify-email/?token=…`; the link expires after 24 hours.
-- Password reset emails link to `FRONTEND_URL/reset-password?uid=…&token=…`. The frontend page should send `uid` and `token` with the new password to `POST /api/auth/password-reset/confirm/`.
+- Password reset emails link to `FRONTEND_URL/reset-password?uid=…&token=…`. The frontend page should send `uid` and `token` with the new password to `POST /api/auth/password-reset/confirm/`. The request always gets the same answer, even if the email cannot be sent (the failure is logged instead), so it never reveals whether an account exists.
 
 ## API Endpoints
 

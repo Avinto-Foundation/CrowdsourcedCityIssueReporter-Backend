@@ -518,6 +518,31 @@ class PasswordResetTests(APITestCase):
         )
         self.assertEqual(len(mail.outbox), 1)
 
+    def test_reset_request_hides_a_failed_email_behind_the_same_response(self):
+        unknown_response = self.client.post(
+            reverse('password-reset'),
+            {'email': 'nobody@example.com'},
+            format='json',
+        )
+
+        with mock.patch(
+            'apps.accounts.password_reset.send_mail',
+            side_effect=SMTPException('Mail server unavailable'),
+        ), self.assertLogs('apps.accounts.password_reset', level='ERROR') as logs:
+            known_response = self.client.post(
+                reverse('password-reset'),
+                {'email': 'resetuser01@example.com'},
+                format='json',
+            )
+
+        # A server error here would reveal that the account exists.
+        self.assertEqual(known_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            known_response.data['message'],
+            unknown_response.data['message'],
+        )
+        self.assertIn('Password reset email could not be sent', logs.output[0])
+
     def test_reset_request_does_not_email_suspended_user(self):
         self.user.is_active = False
         self.user.save(update_fields=['is_active'])
