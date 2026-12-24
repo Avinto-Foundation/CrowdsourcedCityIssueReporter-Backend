@@ -1,3 +1,5 @@
+import logging
+from smtplib import SMTPException
 from urllib.parse import urlencode
 
 from django.conf import settings
@@ -12,6 +14,8 @@ from rest_framework_simplejwt.token_blacklist.models import (
 )
 
 from apps.accounts.models import User
+
+logger = logging.getLogger(__name__)
 
 
 def build_password_reset_url(user):
@@ -29,6 +33,10 @@ def build_password_reset_url(user):
 def send_password_reset_email(user):
     """
     Send an email containing the password reset link.
+
+    A delivery failure is logged rather than raised: the request must get
+    the same answer whether or not an account uses the address, so an
+    error here would reveal that the account exists.
     """
     reset_url = build_password_reset_url(user)
     expiry_minutes = settings.PASSWORD_RESET_TIMEOUT // 60
@@ -47,17 +55,23 @@ def send_password_reset_email(user):
         'this email. Your password will not change.'
     )
 
-    send_mail(
-        subject=subject,
-        message=message,
-        from_email=getattr(
-            settings,
-            'DEFAULT_FROM_EMAIL',
-            None,
-        ),
-        recipient_list=[user.email],
-        fail_silently=False,
-    )
+    try:
+        send_mail(
+            subject=subject,
+            message=message,
+            from_email=getattr(
+                settings,
+                'DEFAULT_FROM_EMAIL',
+                None,
+            ),
+            recipient_list=[user.email],
+            fail_silently=False,
+        )
+    except (SMTPException, OSError):
+        logger.exception(
+            'Password reset email could not be sent to user %s.',
+            user.pk,
+        )
 
 
 def get_user_from_reset_link(uid, token):
