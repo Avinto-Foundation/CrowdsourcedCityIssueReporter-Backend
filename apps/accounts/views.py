@@ -82,7 +82,7 @@ def register(request):
         # created, so the user can simply register again.
         with transaction.atomic():
             user = serializer.save()
-            send_verification_email(user, request)
+            send_verification_email(user)
 
         return Response(
             {
@@ -189,7 +189,7 @@ def resend_verification_email(request):
     # an email address belongs to an account.
     if user and user.email_verified_at is None:
         try:
-            send_verification_email(user, request)
+            send_verification_email(user)
         except EmailDeliveryFailed:
             # Keep the generic response so the failure does not reveal
             # whether an unverified account exists. The error is logged.
@@ -616,7 +616,7 @@ class StaffAccountCreationView(generics.CreateAPIView):
 
         with transaction.atomic():
             user = serializer.save()
-            send_verification_email(user, request)
+            send_verification_email(user)
 
         return Response(
             {
