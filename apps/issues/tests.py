@@ -4927,3 +4927,180 @@ class IssueDuplicateCheckTests(APITestCase):
             status.HTTP_201_CREATED,
         )
         self.assertEqual(Issue.objects.count(), 2)
+
+
+class MyIssuesTests(APITestCase):
+
+    def setUp(self):
+        self.registered_role = Role.objects.get(
+            role_name="Registered User"
+        )
+
+        self.user = User.objects.create_user(
+            username="myissuesuser",
+            email="myissuesuser@example.com",
+            password="TestPassword123!",
+            full_name="My Issues User",
+            role=self.registered_role,
+        )
+
+        self.other_user = User.objects.create_user(
+            username="otherreporter",
+            email="otherreporter@example.com",
+            password="TestPassword123!",
+            full_name="Other Reporter",
+            role=self.registered_role,
+        )
+
+        self.staff_user = User.objects.create_user(
+            username="myissuesstaff",
+            email="myissuesstaff@example.com",
+            password="TestPassword123!",
+            full_name="Staff User",
+            role=Role.objects.get(role_name="Municipality Staff"),
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        self.district = District.objects.create(
+            district_name="Test District",
+        )
+
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Test Municipality",
+        )
+
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+
+        self.my_url = reverse("my-issue-list")
+        self.following_url = reverse("followed-issue-list")
+
+    def create_issue(self, user, title):
+        return Issue.objects.create(
+            user=user,
+            category=self.category,
+            ward=self.ward,
+            title=title,
+            description="Test description",
+            latitude=27.717245,
+            longitude=85.324012,
+        )
+
+    def test_user_sees_only_own_issues_newest_first(self):
+        first_issue = self.create_issue(self.user, "First issue")
+        second_issue = self.create_issue(self.user, "Second issue")
+        self.create_issue(self.other_user, "Someone else's issue")
+
+        self.client.force_authenticate(user=self.user)
+        response = self.client.get(self.my_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 2)
+
+        result_ids = [issue["id"] for issue in response.data["results"]]
+        self.assertEqual(result_ids, [second_issue.id, first_issue.id])
+
+    def test_own_issues_include_exact_location_and_status(self):
+        self.create_issue(self.user, "My issue")
+
+        self.client.force_authenticate(user=self.user)
+        my_issue = self.client.get(self.my_url).data["results"][0]
+
+        self.assertEqual(my_issue["latitude"], "27.717245")
+        self.assertEqual(my_issue["longitude"], "85.324012")
+        self.assertEqual(my_issue["status"], "Submitted")
+        self.assertEqual(my_issue["priority"], "Medium")
+        self.assertEqual(
+            my_issue["category_details"]["name_en"],
+            "Road Damage",
+        )
+
+    def test_user_with_no_issues_gets_empty_list(self):
+        self.create_issue(self.other_user, "Someone else's issue")
+
+        self.client.force_authenticate(user=self.user)
+        response = self.client.get(self.my_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 0)
+
+    def test_user_sees_followed_issues_most_recent_first(self):
+        older_follow = self.create_issue(self.other_user, "Followed first")
+        newer_follow = self.create_issue(self.other_user, "Followed second")
+        self.create_issue(self.other_user, "Not followed")
+
+        IssueSubscription.objects.create(issue=older_follow, user=self.user)
+        IssueSubscription.objects.create(issue=newer_follow, user=self.user)
+
+        self.client.force_authenticate(user=self.user)
+        response = self.client.get(self.following_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 2)
+
+        result_ids = [issue["id"] for issue in response.data["results"]]
+        self.assertEqual(result_ids, [newer_follow.id, older_follow.id])
+
+    def test_followed_issues_use_approximate_location(self):
+        issue = self.create_issue(self.other_user, "Followed issue")
+        IssueSubscription.objects.create(issue=issue, user=self.user)
+
+        self.client.force_authenticate(user=self.user)
+        followed_issue = self.client.get(
+            self.following_url
+        ).data["results"][0]
+
+        self.assertEqual(followed_issue["latitude"], 27.72)
+        self.assertEqual(followed_issue["longitude"], 85.32)
+        self.assertNotIn("user", followed_issue)
+
+    def test_followed_issues_include_correct_vote_counts(self):
+        issue = self.create_issue(self.other_user, "Followed issue")
+        IssueSubscription.objects.create(issue=issue, user=self.user)
+        IssueVote.objects.create(issue=issue, user=self.user)
+        IssueVote.objects.create(issue=issue, user=self.other_user)
+
+        self.client.force_authenticate(user=self.user)
+        followed_issue = self.client.get(
+            self.following_url
+        ).data["results"][0]
+
+        self.assertEqual(followed_issue["vote_count"], 2)
+
+    def test_unfollowed_issue_is_removed_from_followed_list(self):
+        issue = self.create_issue(self.other_user, "Followed issue")
+        IssueSubscription.objects.create(issue=issue, user=self.user)
+
+        self.client.force_authenticate(user=self.user)
+        self.client.delete(reverse("issue-unsubscribe", args=[issue.id]))
+
+        response = self.client.get(self.following_url)
+
+        self.assertEqual(response.data["count"], 0)
+
+    def test_guest_cannot_view_my_or_followed_issues(self):
+        for url in [self.my_url, self.following_url]:
+            response = self.client.get(url)
+
+            self.assertIn(
+                response.status_code,
+                [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
+            )
+
+    def test_staff_cannot_view_my_or_followed_issues(self):
+        self.client.force_authenticate(user=self.staff_user)
+
+        for url in [self.my_url, self.following_url]:
+            response = self.client.get(url)
+
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

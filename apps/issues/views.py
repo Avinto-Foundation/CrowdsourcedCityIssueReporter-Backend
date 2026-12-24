@@ -374,6 +374,35 @@ class IssueMapView(generics.ListAPIView):
         return queryset
 
 
+class MyIssueListView(generics.ListAPIView):
+    serializer_class = IssueSerializer
+    permission_classes = [IsRegisteredUser]
+
+    def get_queryset(self):
+        # Reporters see their own issues with exact coordinates.
+        return with_vote_count(Issue.objects.filter(
+            user=self.request.user
+        ).select_related(
+            'category',
+            'ward__municipality__district'
+        )).order_by('-created_at')
+
+
+class FollowedIssueListView(generics.ListAPIView):
+    serializer_class = PublicIssueSerializer
+    permission_classes = [IsRegisteredUser]
+
+    def get_queryset(self):
+        # Followed issues may belong to other users, so they use the
+        # public representation with approximate coordinates.
+        return with_vote_count(Issue.objects.filter(
+            subscriptions__user=self.request.user
+        ).select_related(
+            'category',
+            'ward__municipality__district'
+        )).order_by('-subscriptions__created_at')
+
+
 class IssueDetailView(generics.RetrieveAPIView):
     queryset = with_vote_count(Issue.objects.select_related(
         'category',
