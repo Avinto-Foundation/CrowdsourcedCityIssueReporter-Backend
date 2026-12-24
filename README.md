@@ -192,7 +192,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 | GET | `notifications/unread-count/` | Logged in | Number of unread notifications |
 | PATCH | `notifications/read-all/` | Logged in | Mark all own notifications as read |
 | PATCH | `notifications/<id>/read/` | Logged in | Mark a notification as read |
-| PATCH | `<id>/assign/` | District Admin (own district), Superadmin | Assign or reassign to Municipality Staff |
+| PATCH | `<id>/assign/` | District Admin (own district), Superadmin | Assign or reassign to active Municipality Staff of the issue's municipality (`assigned_to` required; not allowed once Resolved or Closed) |
 | PATCH | `<id>/priority/` | District Admin (own district), Superadmin | Change priority (`priority`, optional `remarks`); recorded in history and notified |
 | GET | `<id>/status-history/` | Public | Status timeline, oldest first; responsible staff and admins also see who made each change and remarks |
 | GET | `<id>/assignment-history/` | District Admin (own district), Superadmin, Municipality Staff (own municipality) | Every assignment and reassignment, oldest first |
@@ -209,7 +209,6 @@ These are tracked in the project's backend requirements audit:
 
 - Public issue list and detail responses do not include status, priority or category name yet.
 - Registration is not atomic: if sending the verification email fails, the account is created but the response is an error.
-- Assigning with `assigned_to` set to `null` can cause a server error.
 - An expired access cookie returns 401 even on public endpoints instead of treating the visitor as a guest.
 - Cookies use `secure=False` and `ALLOWED_HOSTS` is empty. Both must be configured before deployment.
 
