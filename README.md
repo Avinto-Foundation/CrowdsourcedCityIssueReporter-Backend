@@ -172,7 +172,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 | GET | `<id>/` | Public | Issue detail (approximate location) |
 | GET | `map/` | Public | Map markers; same filters plus `min_lat`, `max_lat`, `min_lng`, `max_lng` |
 | GET | `mine/` | Registered User | Own submitted issues, newest first (exact location) |
-| GET | `admin/` | District Admin (own district), Superadmin | All issues with reporter, assignee and exact location; public filters plus `assigned_to`, `unassigned=true/false`, `priority`, `inactive_days` (open issues not updated in that many days) |
+| GET | `admin/` | District Admin (own district), Superadmin | All issues with reporter, assignee and exact location; public filters plus `assigned_to`, `unassigned=true/false`, `priority`, `inactive_days` (open issues not updated in that many days), `hidden`, `flagged` (has pending flags) |
 | GET | `admin/<id>/` | District Admin (own district), Superadmin, Municipality Staff (own municipality) | Full issue details with reporter, assignee and exact location |
 | GET | `assigned/` | Municipality Staff | Issues assigned to you, with public filters and sorting |
 | GET | `following/` | Registered User | Followed issues, most recently followed first |
@@ -188,7 +188,10 @@ All routes are under `/api/`. "Public" means no login is needed.
 | GET | `<id>/comments/` | Public | List comments |
 | POST | `<id>/comments/` | Registered User | Add a comment |
 | GET, PUT, PATCH, DELETE | `comments/<id>/` | Comment author | Manage own comment |
-| POST | `<id>/flag/` | Registered User | Flag an issue |
+| POST | `<id>/flag/` | Registered User | Flag an issue (`reason`: `Inappropriate`, `Fake`, `Duplicate` or `Misleading`; optional `details`) |
+| GET | `flags/` | District Admin (own district), Superadmin | Flags with issue, flagger and review details; filter by `status`, `reason` |
+| PATCH | `flags/<id>/review/` | District Admin (own district), Superadmin | Review a pending flag (`status`: `Reviewed` or `Dismissed`; optional `hide_issue`, `notes`) |
+| PATCH | `<id>/visibility/` | District Admin (own district), Superadmin | Hide or restore an issue (`is_hidden`) |
 | POST | `<id>/subscribe/` | Registered User | Follow an issue |
 | DELETE | `<id>/unsubscribe/` | Registered User | Unfollow an issue |
 | GET | `notifications/` | Logged in | List own notifications |
@@ -221,7 +224,7 @@ These are tracked in the project's backend requirements audit:
 
 ## Project Status (24 December 2026)
 
-- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, voting, comments, flags, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards.
-- **Not started:** flag moderation, heatmap data, API documentation.
+- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, voting, comments, flags and flag moderation (hidden issues are removed from public lists, the map and the public detail page), subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards.
+- **Not started:** heatmap data, API documentation.
 
 See the project's requirements baseline document for the item-by-item status.
