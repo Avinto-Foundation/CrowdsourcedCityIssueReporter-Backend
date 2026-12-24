@@ -1,4 +1,6 @@
 from io import BytesIO
+from unittest import mock
+from datetime import datetime, timezone as dt_timezone
 from PIL import Image
 from datetime import timedelta
 
@@ -9364,3 +9366,135 @@ class MostAffectedAreasTests(APITestCase):
                 ("Beta Municipality", 1),
             ],
         )
+
+
+def utc(*args):
+    return datetime(*args, tzinfo=dt_timezone.utc)
+
+
+class NepalTimeDateFilterTests(APITestCase):
+    """
+    Nepal Time is UTC+05:45, so 18:15 UTC is midnight in Kathmandu.
+    """
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        district = District.objects.create(district_name="Time District")
+        municipality = Municipality.objects.create(
+            district=district,
+            municipality_name="Time Municipality",
+        )
+        self.ward = Ward.objects.create(
+            municipality=municipality,
+            ward_number=1,
+        )
+        self.category = Category.objects.create(
+            category_name_en="Noise",
+            category_name_ne="ध्वनि",
+            description_en="Noise problems",
+            description_ne="ध्वनि समस्या",
+            is_active=True,
+        )
+        self.reporter = User.objects.create_user(
+            username="timereporter",
+            email="timereporter@example.com",
+            password="TestPassword123!",
+            full_name="Time Reporter",
+            role=registered_role,
+        )
+        self.superadmin = User.objects.create_user(
+            username="timesuper",
+            email="timesuper@example.com",
+            password="TestPassword123!",
+            full_name="Time Super",
+            role=superadmin_role,
+        )
+
+    def create_issue_at(self, created_at):
+        issue = Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title="Timed issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+        Issue.objects.filter(pk=issue.pk).update(created_at=created_at)
+
+        return issue
+
+    def dashboard_total(self, params, now):
+        self.client.force_authenticate(user=self.superadmin)
+
+        with mock.patch("django.utils.timezone.now", return_value=now):
+            response = self.client.get(reverse("issue-dashboard"), params)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        return response.data["total_issues"]
+
+    def test_month_starts_at_midnight_nepal_time(self):
+        # 31 Dec 19:00 UTC is already 1 Jan 00:45 in Kathmandu.
+        now = utc(2026, 12, 31, 20, 0)
+        self.create_issue_at(utc(2026, 12, 31, 18, 30))  # 1 Jan 00:15 NPT
+        self.create_issue_at(utc(2026, 12, 31, 18, 0))   # 31 Dec 23:45 NPT
+
+        self.assertEqual(self.dashboard_total({"period": "month"}, now), 1)
+
+    def test_week_starts_on_monday_in_nepal_time(self):
+        # Sunday 27 Dec 19:00 UTC is Monday 28 Dec 00:45 in Kathmandu.
+        now = utc(2026, 12, 27, 19, 0)
+        self.create_issue_at(utc(2026, 12, 27, 18, 30))  # Mon 00:15 NPT
+        self.create_issue_at(utc(2026, 12, 27, 18, 0))   # Sun 23:45 NPT
+
+        self.assertEqual(self.dashboard_total({"period": "week"}, now), 1)
+
+    def test_custom_range_uses_nepal_calendar_days(self):
+        now = utc(2027, 1, 5, 6, 0)
+        self.create_issue_at(utc(2026, 12, 31, 18, 14))  # 31 Dec 23:59 NPT
+        self.create_issue_at(utc(2026, 12, 31, 18, 15))  # 1 Jan 00:00 NPT
+        self.create_issue_at(utc(2027, 1, 1, 18, 14))    # 1 Jan 23:59 NPT
+        self.create_issue_at(utc(2027, 1, 1, 18, 15))    # 2 Jan 00:00 NPT
+
+        def total_for(day):
+            return self.dashboard_total(
+                {"period": "custom", "start_date": day, "end_date": day},
+                now,
+            )
+
+        # In UTC these days would hold 2, 2 and 0 issues.
+        self.assertEqual(total_for("2026-12-31"), 1)
+        self.assertEqual(total_for("2027-01-01"), 2)
+        self.assertEqual(total_for("2027-01-02"), 1)
+
+    def test_map_date_filters_use_nepal_calendar_days(self):
+        early = self.create_issue_at(utc(2026, 12, 31, 18, 14))
+        inside = self.create_issue_at(utc(2026, 12, 31, 18, 15))
+        late = self.create_issue_at(utc(2027, 1, 1, 18, 15))
+
+        response = self.client.get(
+            reverse("issue-map"),
+            {"date_from": "2027-01-01", "date_to": "2027-01-01"},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            {issue["id"] for issue in response.data["results"]},
+            {inside.id},
+        )
+        self.assertNotIn(early.id, [i["id"] for i in response.data["results"]])
+        self.assertNotIn(late.id, [i["id"] for i in response.data["results"]])
+
+    def test_heatmap_date_filters_use_nepal_calendar_days(self):
+        self.create_issue_at(utc(2026, 12, 31, 18, 14))
+        self.create_issue_at(utc(2026, 12, 31, 18, 15))
+
+        response = self.client.get(
+            reverse("issue-heatmap"),
+            {"date_from": "2027-01-01"},
+        )
+
+        self.assertEqual(response.data["total_issues"], 1)

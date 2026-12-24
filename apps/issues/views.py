@@ -1,4 +1,5 @@
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 import math
 
 from .pagination import IssueMapPagination
@@ -215,6 +216,44 @@ class IssueDuplicateCheckView(APIView):
         })
 
 
+def reporting_today():
+    """
+    Today's date in the reporting time zone (Nepal Time).
+    """
+    return timezone.localdate(
+        timezone=ZoneInfo(settings.REPORTING_TIME_ZONE)
+    )
+
+
+def reporting_day_start(day):
+    """
+    The moment a calendar day starts in the reporting time zone.
+    """
+    return datetime.combine(
+        day,
+        time.min,
+        tzinfo=ZoneInfo(settings.REPORTING_TIME_ZONE),
+    )
+
+
+def filter_created_between(queryset, start_day=None, end_day=None):
+    """
+    Keep issues reported on or after start_day and on or before end_day,
+    using Nepal Time calendar days. Either bound may be omitted.
+    """
+    if start_day is not None:
+        queryset = queryset.filter(
+            created_at__gte=reporting_day_start(start_day)
+        )
+
+    if end_day is not None:
+        queryset = queryset.filter(
+            created_at__lt=reporting_day_start(end_day + timedelta(days=1))
+        )
+
+    return queryset
+
+
 def apply_area_and_status_filters(queryset, params):
     """
     Validate and apply the category, area and status filters shared by
@@ -360,11 +399,11 @@ def apply_map_filters(queryset, params):
     ):
         raise ValidationError("date_from cannot be after date_to.")
 
-    if 'date_from' in date_values:
-        queryset = queryset.filter(created_at__date__gte=date_values['date_from'])
-
-    if 'date_to' in date_values:
-        queryset = queryset.filter(created_at__date__lte=date_values['date_to'])
+    queryset = filter_created_between(
+        queryset,
+        date_values.get('date_from'),
+        date_values.get('date_to'),
+    )
 
     # Filter by visible map area
     bounds = ['min_lat', 'max_lat', 'min_lng', 'max_lng']
@@ -2305,15 +2344,15 @@ class IssueDashboardView(APIView):
             )
 
         period = request.query_params.get("period", "all")
-        today = timezone.localdate()
+        today = reporting_today()
 
         if period == "week":
             start_date = today - timedelta(days=today.weekday())
-            issues = issues.filter(created_at__date__gte=start_date)
+            issues = filter_created_between(issues, start_date)
 
         elif period == "month":
             start_date = today.replace(day=1)
-            issues = issues.filter(created_at__date__gte=start_date)
+            issues = filter_created_between(issues, start_date)
 
         elif period == "custom":
             start_value = request.query_params.get("start_date")
@@ -2340,9 +2379,7 @@ class IssueDashboardView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            issues = issues.filter(
-                created_at__date__range=(start_date, end_date)
-            )
+            issues = filter_created_between(issues, start_date, end_date)
 
         elif period != "all":
             return Response(
