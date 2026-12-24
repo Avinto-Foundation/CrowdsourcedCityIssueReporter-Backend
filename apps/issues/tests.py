@@ -8783,3 +8783,197 @@ class AdminReopenRequestListTests(APITestCase):
             response.status_code,
             [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
         )
+
+
+class IssuePriorityHistoryViewTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        staff_role = Role.objects.get(role_name="Municipality Staff")
+        admin_role = Role.objects.get(role_name="District Admin")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        district = District.objects.create(district_name="Priority District")
+        municipality = Municipality.objects.create(
+            district=district,
+            municipality_name="Priority Municipality",
+        )
+        ward = Ward.objects.create(municipality=municipality, ward_number=1)
+        other_district = District.objects.create(
+            district_name="Other Priority District"
+        )
+
+        category = Category.objects.create(
+            category_name_en="Water Supply",
+            category_name_ne="खानेपानी",
+            description_en="Water supply problems",
+            description_ne="खानेपानी समस्या",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username.title(),
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("priorityreporter", registered_role)
+        self.other_user = create_user("priorityother", registered_role)
+        self.staff = create_user(
+            "prioritystaff",
+            staff_role,
+            municipality=municipality,
+            district=district,
+        )
+        self.district_admin = create_user(
+            "priorityadmin",
+            admin_role,
+            district=district,
+        )
+        self.other_district_admin = create_user(
+            "priorityotheradmin",
+            admin_role,
+            district=other_district,
+        )
+        self.superadmin = create_user("prioritysuper", superadmin_role)
+
+        def create_issue(title):
+            return Issue.objects.create(
+                user=self.reporter,
+                category=category,
+                ward=ward,
+                title=title,
+                description="Test description",
+                latitude=27.7172,
+                longitude=85.3240,
+                status="Assigned",
+                assigned_to=self.staff,
+            )
+
+        self.issue = create_issue("No water for a week")
+        self.other_issue = create_issue("Leaking pipe")
+
+        IssuePriorityHistory.objects.create(
+            issue=self.issue,
+            previous_priority="Medium",
+            new_priority="High",
+            changed_by=self.district_admin,
+            remarks="Affects many households.",
+        )
+        IssuePriorityHistory.objects.create(
+            issue=self.issue,
+            previous_priority="High",
+            new_priority="Urgent",
+            changed_by=self.superadmin,
+            remarks="Health risk reported.",
+        )
+        IssuePriorityHistory.objects.create(
+            issue=self.other_issue,
+            previous_priority="Medium",
+            new_priority="Low",
+            changed_by=self.district_admin,
+        )
+
+        self.url = reverse("issue-priority-history", args=[self.issue.id])
+
+    def test_guest_can_view_priority_timeline_oldest_first(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [
+                (entry["previous_priority"], entry["new_priority"])
+                for entry in response.data
+            ],
+            [("Medium", "High"), ("High", "Urgent")],
+        )
+        self.assertIn("created_at", response.data[0])
+
+    def test_public_timeline_hides_staff_and_remarks(self):
+        for user in [None, self.reporter, self.other_user,
+                     self.other_district_admin]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.url)
+
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+            for entry in response.data:
+                self.assertNotIn("changed_by", entry)
+                self.assertNotIn("remarks", entry)
+
+    def test_responsible_staff_and_admins_see_full_details(self):
+        for user in [self.staff, self.district_admin, self.superadmin]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.url)
+
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+            latest = response.data[-1]
+
+            self.assertEqual(latest["remarks"], "Health risk reported.")
+            self.assertEqual(
+                latest["changed_by"],
+                {
+                    "id": self.superadmin.id,
+                    "full_name": self.superadmin.full_name,
+                    "role": "Superadmin",
+                },
+            )
+
+    def test_priority_change_appears_in_timeline(self):
+        self.client.force_authenticate(user=self.district_admin)
+        self.client.patch(
+            reverse("issue-priority-update", args=[self.issue.id]),
+            {"priority": "Low", "remarks": "Water restored."},
+            format="json",
+        )
+
+        self.client.force_authenticate(user=None)
+        response = self.client.get(self.url)
+
+        self.assertEqual(len(response.data), 3)
+        self.assertEqual(response.data[-1]["new_priority"], "Low")
+
+    def test_timeline_only_includes_this_issues_changes(self):
+        response = self.client.get(
+            reverse("issue-priority-history", args=[self.other_issue.id])
+        )
+
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["new_priority"], "Low")
+
+    def test_issue_without_changes_has_empty_timeline(self):
+        IssuePriorityHistory.objects.filter(issue=self.other_issue).delete()
+
+        response = self.client.get(
+            reverse("issue-priority-history", args=[self.other_issue.id])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_hidden_issue_timeline_is_not_public(self):
+        Issue.objects.filter(pk=self.issue.pk).update(is_hidden=True)
+
+        for user in [None, self.other_user, self.other_district_admin]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.url)
+
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+        for user in [self.reporter, self.district_admin]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.url)
+
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_missing_issue_returns_404(self):
+        response = self.client.get(
+            reverse("issue-priority-history", args=[999999])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
