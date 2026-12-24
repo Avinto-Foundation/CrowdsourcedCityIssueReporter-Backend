@@ -1,6 +1,7 @@
 import os
 import re
 from datetime import datetime, timedelta
+from smtplib import SMTPException
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
@@ -1501,3 +1502,143 @@ class LanguagePreferenceTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['user']['preferred_language'], 'ne')
+
+
+@mock.patch(
+    'apps.accounts.email_verification.send_mail',
+    side_effect=SMTPException('Mail server unavailable'),
+)
+class VerificationEmailFailureTests(APITestCase):
+
+    def setUp(self):
+        self.registered_role = Role.objects.get(role_name='Registered User')
+
+        district = District.objects.create(district_name='Kathmandu')
+        self.municipality = Municipality.objects.create(
+            district=district,
+            municipality_name='Kathmandu Metropolitan City',
+        )
+
+        self.superadmin = User.objects.create_user(
+            username='mailfailadmin',
+            full_name='Super Admin',
+            email='mailfailadmin@example.com',
+            password='StrongTestPass!2026',
+            role=Role.objects.get(role_name='Superadmin'),
+        )
+
+        self.user = User.objects.create_user(
+            username='mailfailuser',
+            full_name='Mail Fail User',
+            email='mailfailuser@example.com',
+            password='StrongTestPass!2026',
+            role=self.registered_role,
+            email_verified_at=timezone.now(),
+        )
+
+    def register(self):
+        return self.client.post(
+            reverse('register'),
+            {
+                'username': 'mailfailnew',
+                'full_name': 'New User',
+                'email': 'mailfailnew@example.com',
+                'password': 'StrongTestPass!2026',
+                'password_confirm': 'StrongTestPass!2026',
+            },
+            format='json',
+        )
+
+    def test_registration_is_undone_when_email_fails(self, send_mail):
+        response = self.register()
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+        self.assertIn('could not send', response.data['detail'])
+        self.assertFalse(
+            User.objects.filter(username='mailfailnew').exists()
+        )
+        send_mail.assert_called_once()
+
+    def test_user_can_register_again_after_email_failure(self, send_mail):
+        self.register()
+
+        send_mail.side_effect = None
+        response = self.register()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(
+            User.objects.filter(username='mailfailnew').exists()
+        )
+
+    def test_staff_creation_is_undone_when_email_fails(self, send_mail):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.post(
+            reverse('staff-account-create'),
+            {
+                'username': 'mailfailstaff',
+                'full_name': 'New Staff',
+                'email': 'mailfailstaff@example.com',
+                'phone_number': '9800000000',
+                'password': 'StrongStaffPass!2026',
+                'password_confirm': 'StrongStaffPass!2026',
+                'role_name': 'Municipality Staff',
+                'municipality': self.municipality.id,
+            },
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+        self.assertFalse(
+            User.objects.filter(username='mailfailstaff').exists()
+        )
+
+    def test_email_change_is_undone_when_email_fails(self, send_mail):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(
+            reverse('user-profile'),
+            {'email': 'changed@example.com', 'full_name': 'Changed Name'},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+        stored_user = User.objects.get(pk=self.user.pk)
+        self.assertEqual(stored_user.email, 'mailfailuser@example.com')
+        self.assertEqual(stored_user.full_name, 'Mail Fail User')
+        self.assertIsNotNone(stored_user.email_verified_at)
+
+    def test_profile_update_without_email_change_does_not_send(self, send_mail):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(
+            reverse('user-profile'),
+            {'full_name': 'Changed Name'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        send_mail.assert_not_called()
+
+    def test_resend_keeps_generic_response_when_email_fails(self, send_mail):
+        User.objects.filter(pk=self.user.pk).update(email_verified_at=None)
+
+        response = self.client.post(
+            reverse('resend-verification-email'),
+            {'email': 'mailfailuser@example.com'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('If an active, unverified account', response.data['message'])
+        send_mail.assert_called_once()

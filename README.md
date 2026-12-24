@@ -132,7 +132,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| POST | `register/` | Public | Register a resident account; sends a verification email; optional `preferred_language` (`en` default, or `ne`) |
+| POST | `register/` | Public | Register a resident account; sends a verification email (if it cannot be sent, no account is created and the response is 503); optional `preferred_language` (`en` default, or `ne`) |
 | GET | `verify-email/?token=…` | Public | Verify an email address |
 | POST | `resend-verification/` | Public | Resend the verification email |
 | POST | `password-reset/` | Public | Email a password reset link (valid for 1 hour, single use) |
@@ -215,7 +215,6 @@ All routes are under `/api/`. "Public" means no login is needed.
 
 These are tracked in the project's backend requirements audit:
 
-- Registration is not atomic: if sending the verification email fails, the account is created but the response is an error.
 - An expired access cookie returns 401 even on public endpoints instead of treating the visitor as a guest.
 - Cookies use `secure=False` and `ALLOWED_HOSTS` is empty. Both must be configured before deployment.
 
