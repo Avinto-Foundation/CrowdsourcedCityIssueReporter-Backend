@@ -51,6 +51,9 @@ from .serializers import (
     InternalIssueStatusHistorySerializer,
     IssueAssignmentHistorySerializer,
     AdminIssueSerializer,
+    AdminIssueFlagSerializer,
+    IssueFlagReviewSerializer,
+    IssueVisibilitySerializer,
     IssuePriorityUpdateSerializer,
     IssuePriorityHistorySerializer,
     IssueReopenRequestSerializer,
@@ -62,6 +65,7 @@ from .notifications import (
     notify_issue_assigned,
     notify_status_changed,
     notify_priority_changed,
+    notify_visibility_changed,
     notify_new_comment,
 )
 
@@ -132,6 +136,7 @@ class IssueDuplicateCheckView(APIView):
             'category',
             'ward__municipality__district'
         )).filter(
+            is_hidden=False,
             category_id=category_id,
             latitude__gte=latitude - latitude_delta,
             latitude__lte=latitude + latitude_delta,
@@ -276,7 +281,9 @@ class IssueListView(generics.ListAPIView):
     permission_classes = [AllowAny]
 
     def get_queryset(self):
-        queryset = with_vote_count(Issue.objects.select_related(
+        queryset = with_vote_count(Issue.objects.filter(
+            is_hidden=False
+        ).select_related(
             'category',
             'ward__municipality__district'
         )).order_by('-created_at')
@@ -293,7 +300,9 @@ class IssueMapView(generics.ListAPIView):
     pagination_class = IssueMapPagination
 
     def get_queryset(self):
-        queryset = Issue.objects.select_related(
+        queryset = Issue.objects.filter(
+            is_hidden=False
+        ).select_related(
             'category',
             'ward',
             'ward__municipality',
@@ -424,7 +433,8 @@ class FollowedIssueListView(generics.ListAPIView):
         # Followed issues may belong to other users, so they use the
         # public representation with approximate coordinates.
         return with_vote_count(Issue.objects.filter(
-            subscriptions__user=self.request.user
+            subscriptions__user=self.request.user,
+            is_hidden=False,
         ).select_related(
             'category',
             'ward__municipality__district'
@@ -438,6 +448,20 @@ class IssueDetailView(generics.RetrieveAPIView):
     ))
     serializer_class = PublicIssueSerializer
     permission_classes = [AllowAny]
+
+    def get_object(self):
+        issue = super().get_object()
+        user = self.request.user
+
+        # Hidden issues stay visible to their reporter and the staff
+        # responsible for them, and look like missing issues to others.
+        if issue.is_hidden and not (
+            issue.user_id == user.id
+            or is_responsible_for_issue(user, issue)
+        ):
+            raise NotFound("No Issue matches the given query.")
+
+        return issue
 
 
 class IssueUpdateDeleteView(generics.RetrieveUpdateDestroyAPIView):
@@ -862,6 +886,26 @@ def apply_admin_issue_filters(queryset, params):
     unassigned = params.get('unassigned')
     priority = params.get('priority')
     inactive_days = params.get('inactive_days')
+    hidden = params.get('hidden')
+    flagged = params.get('flagged')
+
+    for name, value in [('hidden', hidden), ('flagged', flagged)]:
+        if value is not None and value not in ['true', 'false']:
+            raise ValidationError(f"{name} must be true or false.")
+
+    if hidden is not None:
+        queryset = queryset.filter(is_hidden=(hidden == 'true'))
+
+    if flagged is not None:
+        pending_flags = IssueFlag.objects.filter(
+            issue=models.OuterRef('pk'),
+            status='Pending',
+        )
+
+        if flagged == 'true':
+            queryset = queryset.filter(models.Exists(pending_flags))
+        else:
+            queryset = queryset.exclude(models.Exists(pending_flags))
 
     if assigned_to is not None:
         if not assigned_to.isdigit() or int(assigned_to) <= 0:
@@ -951,6 +995,162 @@ class StaffAssignedIssueListView(generics.ListAPIView):
         )
 
         return apply_issue_filters(queryset, self.request.query_params)
+
+
+def check_district_access(user, issue):
+    """
+    District Admins may only moderate issues in their own district.
+    """
+    if (
+        user.role.role_name == 'District Admin'
+        and user.district_id != issue.ward.municipality.district_id
+    ):
+        raise PermissionDenied(
+            "You cannot moderate issues outside your district."
+        )
+
+
+class AdminIssueFlagListView(generics.ListAPIView):
+    serializer_class = AdminIssueFlagSerializer
+    permission_classes = [IsDistrictAdminOrSuperadmin]
+
+    def get_queryset(self):
+        queryset = IssueFlag.objects.select_related(
+            'issue',
+            'user__role',
+            'reviewed_by__role',
+        ).order_by('-created_at')
+
+        user = self.request.user
+
+        if user.role.role_name == 'District Admin':
+            queryset = queryset.filter(
+                issue__ward__municipality__district_id=user.district_id
+            )
+
+        status_value = self.request.query_params.get('status')
+        reason = self.request.query_params.get('reason')
+
+        if status_value is not None:
+            allowed_statuses = [
+                choice[0] for choice in IssueFlag.STATUS_CHOICES
+            ]
+
+            if status_value not in allowed_statuses:
+                raise ValidationError("Invalid flag status.")
+
+            queryset = queryset.filter(status=status_value)
+
+        if reason is not None:
+            allowed_reasons = [
+                choice[0] for choice in IssueFlag.REASON_CHOICES
+            ]
+
+            if reason not in allowed_reasons:
+                raise ValidationError("Invalid flag reason.")
+
+            queryset = queryset.filter(reason=reason)
+
+        return queryset
+
+
+class IssueFlagReviewView(APIView):
+    permission_classes = [IsDistrictAdminOrSuperadmin]
+
+    def patch(self, request, pk):
+        serializer = IssueFlagReviewSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        new_status = serializer.validated_data['status']
+        hide_issue = serializer.validated_data['hide_issue']
+        notes = serializer.validated_data.get('notes', '')
+
+        with transaction.atomic():
+            try:
+                flag = IssueFlag.objects.select_for_update().select_related(
+                    'issue__ward__municipality'
+                ).get(pk=pk)
+            except IssueFlag.DoesNotExist:
+                raise NotFound("Flag not found.")
+
+            issue = flag.issue
+            check_district_access(request.user, issue)
+
+            if flag.status != 'Pending':
+                raise ValidationError(
+                    {"detail": "This flag has already been reviewed."}
+                )
+
+            reviewed_at = timezone.now()
+
+            flag.status = new_status
+            flag.reviewed_by = request.user
+            flag.reviewed_at = reviewed_at
+            flag.review_notes = notes
+            flag.save(update_fields=[
+                'status',
+                'reviewed_by',
+                'reviewed_at',
+                'review_notes',
+            ])
+
+            if hide_issue and not issue.is_hidden:
+                issue.is_hidden = True
+                issue.save(update_fields=['is_hidden', 'updated_at'])
+
+                # Hiding the issue settles every other pending flag on it.
+                IssueFlag.objects.filter(
+                    issue=issue,
+                    status='Pending',
+                ).update(
+                    status='Reviewed',
+                    reviewed_by=request.user,
+                    reviewed_at=reviewed_at,
+                    review_notes=notes,
+                )
+
+                notify_visibility_changed(issue, request.user)
+
+        return Response(
+            AdminIssueFlagSerializer(flag).data,
+            status=status.HTTP_200_OK
+        )
+
+
+class IssueVisibilityView(APIView):
+    permission_classes = [IsDistrictAdminOrSuperadmin]
+
+    def patch(self, request, pk):
+        serializer = IssueVisibilitySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        is_hidden = serializer.validated_data['is_hidden']
+
+        with transaction.atomic():
+            try:
+                issue = Issue.objects.select_for_update().select_related(
+                    'ward__municipality'
+                ).get(pk=pk)
+            except Issue.DoesNotExist:
+                raise NotFound("Issue not found.")
+
+            check_district_access(request.user, issue)
+
+            if issue.is_hidden == is_hidden:
+                state = 'hidden' if is_hidden else 'visible'
+                raise ValidationError(
+                    {"is_hidden": f"The issue is already {state}."}
+                )
+
+            issue.is_hidden = is_hidden
+            issue.save(update_fields=['is_hidden', 'updated_at'])
+
+            notify_visibility_changed(issue, request.user)
+
+        return Response(
+            {"id": issue.id, "is_hidden": issue.is_hidden},
+            status=status.HTTP_200_OK
+        )
 
 
 class IssueStatusHistoryView(generics.ListAPIView):

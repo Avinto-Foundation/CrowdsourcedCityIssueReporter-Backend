@@ -118,6 +118,21 @@ def notify_priority_changed(issue, previous_priority, changed_by):
     )
 
 
+def notify_visibility_changed(issue, changed_by):
+    if issue.is_hidden:
+        message = (
+            f'Your issue #{issue.id} "{short_title(issue)}" has been '
+            'hidden from public view after a moderation review.'
+        )
+    else:
+        message = (
+            f'Your issue #{issue.id} "{short_title(issue)}" is visible '
+            'to the public again.'
+        )
+
+    notify_users(issue, [issue.user], message, exclude=[changed_by])
+
+
 def notify_new_comment(issue, comment):
     notify_users(
         issue,

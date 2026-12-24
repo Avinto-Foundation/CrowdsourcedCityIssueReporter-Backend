@@ -68,6 +68,8 @@ class Issue(models.Model):
         choices=STATUS_CHOICES,
         default='Submitted'
     )
+    # Hidden by an administrator after reviewing a flag.
+    is_hidden = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -120,6 +122,13 @@ class IssueComment(models.Model):
 
 
 class IssueFlag(models.Model):
+    REASON_CHOICES = [
+        ('Inappropriate', 'Inappropriate'),
+        ('Fake', 'Fake'),
+        ('Duplicate', 'Duplicate'),
+        ('Misleading', 'Misleading'),
+    ]
+
     STATUS_CHOICES = [
         ('Pending', 'Pending'),
         ('Reviewed', 'Reviewed'),
@@ -136,12 +145,25 @@ class IssueFlag(models.Model):
         on_delete=models.CASCADE,
         related_name='issue_flags'
     )
-    reason = models.TextField()
+    reason = models.CharField(
+        max_length=20,
+        choices=REASON_CHOICES
+    )
+    details = models.TextField(blank=True)
     status = models.CharField(
         max_length=10,
         choices=STATUS_CHOICES,
         default='Pending'
     )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='reviewed_issue_flags'
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
