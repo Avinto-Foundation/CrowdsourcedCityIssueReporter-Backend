@@ -50,6 +50,7 @@ from .serializers import (
     PublicIssueStatusHistorySerializer,
     InternalIssueStatusHistorySerializer,
     IssueAssignmentHistorySerializer,
+    AdminIssueSerializer,
     IssuePriorityUpdateSerializer,
     IssuePriorityHistorySerializer,
     IssueReopenRequestSerializer,
@@ -180,6 +181,96 @@ class IssueDuplicateCheckView(APIView):
         })
 
 
+def apply_issue_filters(queryset, params):
+    """
+    Apply the shared issue list filters and sorting from query parameters.
+    """
+    category_id = params.get('category')
+    district_id = params.get('district')
+    municipality_id = params.get('municipality')
+    ward_id = params.get('ward')
+    search_query = params.get('search')
+    status_value = params.get('status')
+    sort_by = params.get('sort', 'newest')
+
+    # Validate filter IDs
+    filter_ids = {
+        'category': category_id,
+        'district': district_id,
+        'municipality': municipality_id,
+        'ward': ward_id,
+    }
+
+    for filter_name, filter_value in filter_ids.items():
+        if filter_value is not None:
+            if not filter_value.isdigit() or int(filter_value) <= 0:
+                raise ValidationError(
+                    f"Invalid {filter_name} ID."
+                )
+
+    # Validate issue status
+    if status_value is not None:
+        allowed_statuses = [
+            choice[0]
+            for choice in Issue._meta.get_field('status').choices
+        ]
+
+        if status_value not in allowed_statuses:
+            raise ValidationError("Invalid issue status.")
+
+    # Apply filters
+    if category_id:
+        queryset = queryset.filter(category_id=category_id)
+
+    if district_id:
+        queryset = queryset.filter(
+            ward__municipality__district_id=district_id
+        )
+
+    if municipality_id:
+        queryset = queryset.filter(
+            ward__municipality_id=municipality_id
+        )
+
+    if ward_id:
+        queryset = queryset.filter(ward_id=ward_id)
+
+    if status_value:
+        queryset = queryset.filter(status=status_value)
+
+    if search_query:
+        queryset = queryset.filter(
+            Q(title__icontains=search_query) |
+            Q(description__icontains=search_query)
+        )
+
+    # Apply sorting
+    if sort_by == 'oldest':
+        queryset = queryset.order_by('created_at')
+
+    elif sort_by == 'priority':
+        queryset = queryset.order_by(
+            models.Case(
+                models.When(priority='Urgent', then=0),
+                models.When(priority='High', then=1),
+                models.When(priority='Medium', then=2),
+                models.When(priority='Low', then=3),
+            ),
+            '-created_at'
+        )
+
+    elif sort_by == 'recently_updated':
+        queryset = queryset.order_by('-updated_at')
+
+    elif sort_by == 'most_upvoted':
+        queryset = queryset.order_by('-vote_count', '-created_at')
+
+    else:
+        queryset = queryset.order_by('-created_at')
+
+    return queryset
+
+
 class IssueListView(generics.ListAPIView):
     serializer_class = PublicIssueSerializer
     permission_classes = [AllowAny]
@@ -190,90 +281,10 @@ class IssueListView(generics.ListAPIView):
             'ward__municipality__district'
         )).order_by('-created_at')
 
-        category_id = self.request.query_params.get('category')
-        district_id = self.request.query_params.get('district')
-        municipality_id = self.request.query_params.get('municipality')
-        ward_id = self.request.query_params.get('ward')
-        search_query = self.request.query_params.get('search')
-        status_value = self.request.query_params.get('status')
-        sort_by = self.request.query_params.get('sort', 'newest')
-
-        # Validate filter IDs
-        filter_ids = {
-            'category': category_id,
-            'district': district_id,
-            'municipality': municipality_id,
-            'ward': ward_id,
-        }
-
-        for filter_name, filter_value in filter_ids.items():
-            if filter_value is not None:
-                if not filter_value.isdigit() or int(filter_value) <= 0:
-                    raise ValidationError(
-                        f"Invalid {filter_name} ID."
-                    )
-
-        # Validate issue status
-        if status_value is not None:
-            allowed_statuses = [
-                choice[0]
-                for choice in Issue._meta.get_field('status').choices
-            ]
-
-            if status_value not in allowed_statuses:
-                raise ValidationError("Invalid issue status.")
-
-        # Apply filters
-        if category_id:
-            queryset = queryset.filter(category_id=category_id)
-
-        if district_id:
-            queryset = queryset.filter(
-                ward__municipality__district_id=district_id
-            )
-
-        if municipality_id:
-            queryset = queryset.filter(
-                ward__municipality_id=municipality_id
-            )
-
-        if ward_id:
-            queryset = queryset.filter(ward_id=ward_id)
-
-        if status_value:
-            queryset = queryset.filter(status=status_value)
-
-        if search_query:
-            queryset = queryset.filter(
-                Q(title__icontains=search_query) |
-                Q(description__icontains=search_query)
-            )
-
-        # Apply sorting
-        if sort_by == 'oldest':
-            queryset = queryset.order_by('created_at')
-
-        elif sort_by == 'priority':
-            queryset = queryset.order_by(
-                models.Case(
-                    models.When(priority='Urgent', then=0),
-                    models.When(priority='High', then=1),
-                    models.When(priority='Medium', then=2),
-                    models.When(priority='Low', then=3),
-                ),
-                '-created_at'
-            )
-
-        elif sort_by == 'recently_updated':
-            queryset = queryset.order_by('-updated_at')
-
-        elif sort_by == 'most_upvoted':
-            queryset = queryset.order_by('-vote_count', '-created_at')
-
-        else:
-            queryset = queryset.order_by('-created_at')
-
-        return queryset
+        return apply_issue_filters(
+            queryset,
+            self.request.query_params
+        )
 
 
 class IssueMapView(generics.ListAPIView):
@@ -829,6 +840,117 @@ def is_responsible_for_issue(user, issue):
         return user.municipality_id == issue.ward.municipality_id
 
     return False
+
+
+OPEN_ISSUE_STATUSES = ['Submitted', 'Under Review', 'Assigned', 'In Progress']
+
+
+def get_admin_issue_queryset():
+    return with_vote_count(Issue.objects.select_related(
+        'category',
+        'ward__municipality__district',
+        'user',
+        'assigned_to__role',
+    )).order_by('-created_at')
+
+
+def apply_admin_issue_filters(queryset, params):
+    """
+    Apply filters only available to staff and administrators.
+    """
+    assigned_to = params.get('assigned_to')
+    unassigned = params.get('unassigned')
+    priority = params.get('priority')
+    inactive_days = params.get('inactive_days')
+
+    if assigned_to is not None:
+        if not assigned_to.isdigit() or int(assigned_to) <= 0:
+            raise ValidationError("Invalid assigned_to ID.")
+
+        queryset = queryset.filter(assigned_to_id=assigned_to)
+
+    if unassigned is not None:
+        if unassigned not in ['true', 'false']:
+            raise ValidationError("unassigned must be true or false.")
+
+        queryset = queryset.filter(
+            assigned_to__isnull=(unassigned == 'true')
+        )
+
+    if priority is not None:
+        allowed_priorities = [choice[0] for choice in Issue.PRIORITY_CHOICES]
+
+        if priority not in allowed_priorities:
+            raise ValidationError("Invalid issue priority.")
+
+        queryset = queryset.filter(priority=priority)
+
+    if inactive_days is not None:
+        if not inactive_days.isdigit() or int(inactive_days) <= 0:
+            raise ValidationError(
+                "inactive_days must be a positive whole number."
+            )
+
+        # Open issues that have not been updated recently.
+        cutoff = timezone.now() - timedelta(days=int(inactive_days))
+        queryset = queryset.filter(
+            status__in=OPEN_ISSUE_STATUSES,
+            updated_at__lt=cutoff,
+        )
+
+    return queryset
+
+
+class AdminIssueListView(generics.ListAPIView):
+    serializer_class = AdminIssueSerializer
+    permission_classes = [IsDistrictAdminOrSuperadmin]
+
+    def get_queryset(self):
+        queryset = get_admin_issue_queryset()
+        user = self.request.user
+
+        if user.role.role_name == 'District Admin':
+            queryset = queryset.filter(
+                ward__municipality__district_id=user.district_id
+            )
+
+        queryset = apply_admin_issue_filters(
+            queryset,
+            self.request.query_params
+        )
+
+        return apply_issue_filters(queryset, self.request.query_params)
+
+
+class AdminIssueDetailView(generics.RetrieveAPIView):
+    serializer_class = AdminIssueSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return get_admin_issue_queryset()
+
+    def get_object(self):
+        issue = super().get_object()
+
+        if not is_responsible_for_issue(self.request.user, issue):
+            raise PermissionDenied(
+                "You do not have permission to view this issue's "
+                "full details."
+            )
+
+        return issue
+
+
+class StaffAssignedIssueListView(generics.ListAPIView):
+    serializer_class = AdminIssueSerializer
+    permission_classes = [IsMunicipalityStaff]
+
+    def get_queryset(self):
+        queryset = get_admin_issue_queryset().filter(
+            assigned_to=self.request.user
+        )
+
+        return apply_issue_filters(queryset, self.request.query_params)
 
 
 class IssueStatusHistoryView(generics.ListAPIView):

@@ -6485,3 +6485,281 @@ class IssueAssignmentValidationTests(APITestCase):
         self.issue.refresh_from_db()
         self.assertEqual(self.issue.assigned_to, self.second_staff)
         self.assertEqual(self.issue.status, "In Progress")
+
+
+class AdminIssueViewTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        staff_role = Role.objects.get(role_name="Municipality Staff")
+        admin_role = Role.objects.get(role_name="District Admin")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        self.district = District.objects.create(district_name="Test District")
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Test Municipality",
+        )
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+
+        self.other_district = District.objects.create(
+            district_name="Other District"
+        )
+        self.other_municipality = Municipality.objects.create(
+            district=self.other_district,
+            municipality_name="Other Municipality",
+        )
+        self.other_ward = Ward.objects.create(
+            municipality=self.other_municipality,
+            ward_number=1,
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username.title(),
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("adminviewreporter", registered_role)
+        self.staff = create_user(
+            "adminviewstaff",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.second_staff = create_user(
+            "adminviewstaff2",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.other_staff = create_user(
+            "adminviewotherstaff",
+            staff_role,
+            municipality=self.other_municipality,
+            district=self.other_district,
+        )
+        self.district_admin = create_user(
+            "adminviewadmin",
+            admin_role,
+            district=self.district,
+        )
+        self.superadmin = create_user("adminviewsuper", superadmin_role)
+
+        self.assigned_issue = self.create_issue(
+            "Assigned pothole",
+            status="Assigned",
+            assigned_to=self.staff,
+            priority="Urgent",
+        )
+        self.unassigned_issue = self.create_issue("Unassigned streetlight")
+        self.other_district_issue = self.create_issue(
+            "Other district issue",
+            ward=self.other_ward,
+        )
+
+        self.list_url = reverse("admin-issue-list")
+        self.assigned_url = reverse("staff-assigned-issue-list")
+
+    def create_issue(self, title, ward=None, **extra):
+        return Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=ward or self.ward,
+            title=title,
+            description="Test description",
+            latitude=27.717245,
+            longitude=85.324012,
+            **extra,
+        )
+
+    def get_ids(self, response):
+        return {issue["id"] for issue in response.data["results"]}
+
+    def test_district_admin_sees_only_own_district_issues(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.get(self.list_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.get_ids(response),
+            {self.assigned_issue.id, self.unassigned_issue.id},
+        )
+
+    def test_superadmin_sees_all_issues(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(self.list_url)
+
+        self.assertEqual(response.data["count"], 3)
+
+    def test_admin_list_includes_reporter_assignee_and_exact_location(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.get(self.list_url, {"unassigned": "false"})
+        issue = response.data["results"][0]
+
+        self.assertEqual(issue["latitude"], "27.717245")
+        self.assertEqual(issue["longitude"], "85.324012")
+        self.assertEqual(
+            issue["reporter"],
+            {
+                "id": self.reporter.id,
+                "full_name": self.reporter.full_name,
+                "email": self.reporter.email,
+            },
+        )
+        self.assertEqual(issue["assigned_to"], self.staff.id)
+        self.assertEqual(
+            issue["assigned_to_details"]["full_name"],
+            self.staff.full_name,
+        )
+
+    def test_unassigned_filter(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        unassigned = self.client.get(self.list_url, {"unassigned": "true"})
+        assigned = self.client.get(self.list_url, {"unassigned": "false"})
+
+        self.assertEqual(self.get_ids(unassigned), {self.unassigned_issue.id})
+        self.assertEqual(self.get_ids(assigned), {self.assigned_issue.id})
+
+    def test_assigned_to_and_priority_filters(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        by_staff = self.client.get(
+            self.list_url,
+            {"assigned_to": self.staff.id},
+        )
+        by_priority = self.client.get(self.list_url, {"priority": "Urgent"})
+
+        self.assertEqual(self.get_ids(by_staff), {self.assigned_issue.id})
+        self.assertEqual(self.get_ids(by_priority), {self.assigned_issue.id})
+
+    def test_inactive_days_filter_returns_stale_open_issues(self):
+        resolved_issue = self.create_issue("Old resolved", status="Resolved")
+        old_date = timezone.now() - timedelta(days=10)
+
+        Issue.objects.filter(
+            pk__in=[self.unassigned_issue.pk, resolved_issue.pk]
+        ).update(updated_at=old_date)
+
+        self.client.force_authenticate(user=self.district_admin)
+        response = self.client.get(self.list_url, {"inactive_days": "7"})
+
+        self.assertEqual(self.get_ids(response), {self.unassigned_issue.id})
+
+    def test_shared_filters_and_sorting_work_for_admins(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        by_status = self.client.get(self.list_url, {"status": "Assigned"})
+        by_search = self.client.get(self.list_url, {"search": "streetlight"})
+        by_priority = self.client.get(self.list_url, {"sort": "priority"})
+
+        self.assertEqual(self.get_ids(by_status), {self.assigned_issue.id})
+        self.assertEqual(self.get_ids(by_search), {self.unassigned_issue.id})
+        self.assertEqual(
+            by_priority.data["results"][0]["id"],
+            self.assigned_issue.id,
+        )
+
+    def test_invalid_admin_filters_are_rejected(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        for params in [
+            {"assigned_to": "abc"},
+            {"unassigned": "yes"},
+            {"priority": "Critical"},
+            {"inactive_days": "0"},
+            {"inactive_days": "-3"},
+        ]:
+            response = self.client.get(self.list_url, params)
+
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_400_BAD_REQUEST,
+                params,
+            )
+
+    def test_staff_residents_and_guests_cannot_use_admin_list(self):
+        for user in [self.staff, self.reporter]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.list_url)
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=None)
+        response = self.client.get(self.list_url)
+        self.assertIn(
+            response.status_code,
+            [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
+        )
+
+    def test_responsible_users_can_view_admin_issue_detail(self):
+        url = reverse("admin-issue-detail", args=[self.assigned_issue.id])
+
+        for user in [self.district_admin, self.superadmin, self.second_staff]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(url)
+
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.data["reporter"]["id"], self.reporter.id)
+            self.assertEqual(response.data["latitude"], "27.717245")
+
+    def test_other_users_cannot_view_admin_issue_detail(self):
+        url = reverse("admin-issue-detail", args=[self.assigned_issue.id])
+
+        for user in [self.other_staff, self.reporter]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(url)
+
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=self.superadmin)
+        response = self.client.get(reverse("admin-issue-detail", args=[99999]))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_staff_sees_only_issues_assigned_to_them(self):
+        self.create_issue(
+            "Assigned to someone else",
+            status="Assigned",
+            assigned_to=self.second_staff,
+        )
+
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.get(self.assigned_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.get_ids(response), {self.assigned_issue.id})
+        self.assertEqual(
+            response.data["results"][0]["reporter"]["id"],
+            self.reporter.id,
+        )
+
+    def test_staff_assigned_list_supports_status_filter(self):
+        self.client.force_authenticate(user=self.staff)
+
+        response = self.client.get(self.assigned_url, {"status": "Resolved"})
+
+        self.assertEqual(response.data["count"], 0)
+
+    def test_only_staff_can_use_assigned_list(self):
+        for user in [self.district_admin, self.reporter]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.assigned_url)
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

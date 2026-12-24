@@ -370,6 +370,33 @@ def get_user_summary(user):
     }
 
 
+class AdminIssueSerializer(IssueSerializer):
+    """
+    Full issue details for staff and administrators responsible for it,
+    including the reporter, the assignee and the exact location.
+    """
+    reporter = serializers.SerializerMethodField()
+    assigned_to_details = serializers.SerializerMethodField()
+
+    class Meta(IssueSerializer.Meta):
+        fields = IssueSerializer.Meta.fields + [
+            'reporter',
+            'assigned_to',
+            'assigned_to_details',
+        ]
+        read_only_fields = fields
+
+    def get_reporter(self, obj):
+        return {
+            'id': obj.user.id,
+            'full_name': obj.user.full_name,
+            'email': obj.user.email,
+        }
+
+    def get_assigned_to_details(self, obj):
+        return get_user_summary(obj.assigned_to)
+
+
 class IssueAssignmentHistorySerializer(serializers.ModelSerializer):
     previous_assignee = serializers.SerializerMethodField()
     new_assignee = serializers.SerializerMethodField()
