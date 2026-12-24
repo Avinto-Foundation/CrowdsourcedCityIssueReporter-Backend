@@ -5,6 +5,9 @@ from rest_framework.authentication import SessionAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken
 
 
+INVALID_TOKEN_DETAIL = 'Invalid or expired access token.'
+
+
 class CookieJWTAuthentication(JWTAuthentication):
 
     def authenticate(self, request):
@@ -17,9 +20,11 @@ class CookieJWTAuthentication(JWTAuthentication):
             validated_token = self.get_validated_token(raw_token)
             user = self.get_user(validated_token)
         except (InvalidToken, AuthenticationFailed):
-            raise AuthenticationFailed(
-                'Invalid or expired access token.'
-            )
+            # Treat the visitor as a guest so public pages still load.
+            # Endpoints that need a login report the expired token
+            # through apps.accounts.exceptions.cookie_auth_exception_handler.
+            request._request.invalid_access_token = True
+            return None
 
         # Unverified users are treated as anonymous.
         # This allows them to browse public content while preventing
