@@ -508,6 +508,44 @@ class AdminIssueFlagSerializer(serializers.ModelSerializer):
         return get_user_summary(obj.reviewed_by)
 
 
+class AdminReopenRequestSerializer(serializers.ModelSerializer):
+    """
+    Reopening request as shown in the admin review list.
+    """
+    issue = serializers.SerializerMethodField()
+    requested_by = serializers.SerializerMethodField()
+    reviewed_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = IssueReopenRequest
+        fields = [
+            'id',
+            'issue',
+            'requested_by',
+            'reason',
+            'status',
+            'reviewed_by',
+            'review_remarks',
+            'created_at',
+            'reviewed_at',
+        ]
+        read_only_fields = fields
+
+    def get_issue(self, obj) -> dict:
+        return {
+            'id': obj.issue.id,
+            'title': obj.issue.title,
+            'status': obj.issue.status,
+            'priority': obj.issue.priority,
+        }
+
+    def get_requested_by(self, obj) -> dict | None:
+        return get_user_summary(obj.user)
+
+    def get_reviewed_by(self, obj) -> dict | None:
+        return get_user_summary(obj.reviewed_by)
+
+
 class IssueFlagReviewSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=['Reviewed', 'Dismissed'])
     hide_issue = serializers.BooleanField(default=False)
