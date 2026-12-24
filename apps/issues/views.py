@@ -161,6 +161,7 @@ class IssueListView(generics.ListAPIView):
 
     def get_queryset(self):
         queryset = Issue.objects.select_related(
+            'category',
             'ward__municipality__district'
         ).order_by('-created_at')
 
@@ -369,6 +370,7 @@ class IssueMapView(generics.ListAPIView):
 
 class IssueDetailView(generics.RetrieveAPIView):
     queryset = Issue.objects.select_related(
+        'category',
         'ward__municipality__district'
     )
     serializer_class = PublicIssueSerializer
@@ -384,6 +386,7 @@ class IssueUpdateDeleteView(generics.RetrieveUpdateDestroyAPIView):
         return Issue.objects.filter(
             user=self.request.user
         ).select_related(
+            'category',
             'ward__municipality__district'
         )
 
