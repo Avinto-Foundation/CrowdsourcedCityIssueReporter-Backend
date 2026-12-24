@@ -9,6 +9,7 @@ from .models import (
     IssueSubscription,
     IssueNotification,
     IssueStatusHistory,
+    IssueAssignmentHistory,
     IssueReopenRequest,
     IssueFeedback,
 )
@@ -284,6 +285,44 @@ class IssueStatusHistorySerializer(serializers.ModelSerializer):
             'created_at',
         ]
         read_only_fields = fields
+
+
+def get_user_summary(user):
+    if user is None:
+        return None
+
+    return {
+        'id': user.id,
+        'full_name': user.full_name,
+        'role': user.role.role_name,
+    }
+
+
+class IssueAssignmentHistorySerializer(serializers.ModelSerializer):
+    previous_assignee = serializers.SerializerMethodField()
+    new_assignee = serializers.SerializerMethodField()
+    assigned_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = IssueAssignmentHistory
+        fields = [
+            'id',
+            'issue',
+            'previous_assignee',
+            'new_assignee',
+            'assigned_by',
+            'created_at',
+        ]
+        read_only_fields = fields
+
+    def get_previous_assignee(self, obj):
+        return get_user_summary(obj.previous_assignee)
+
+    def get_new_assignee(self, obj):
+        return get_user_summary(obj.new_assignee)
+
+    def get_assigned_by(self, obj):
+        return get_user_summary(obj.assigned_by)
 
 
 class IssueReopenRequestSerializer(serializers.ModelSerializer):

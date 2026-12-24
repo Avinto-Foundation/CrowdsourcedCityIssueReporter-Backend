@@ -226,6 +226,35 @@ class IssueStatusHistory(models.Model):
             f"to {self.new_status}"
         )
 
+class IssueAssignmentHistory(models.Model):
+    issue = models.ForeignKey(
+        Issue,
+        on_delete=models.CASCADE,
+        related_name='assignment_history'
+    )
+    previous_assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='previous_issue_assignments'
+    )
+    new_assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='new_issue_assignments'
+    )
+    assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='issue_assignments_made'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.issue}: assigned to {self.new_assignee}"
+
+
 class IssueReopenRequest(models.Model):
     STATUS_CHOICES = [
         ('Pending', 'Pending'),
