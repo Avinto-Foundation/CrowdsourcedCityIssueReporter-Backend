@@ -17,3 +17,6 @@ staticfiles/
 
 # IDE
 .vscode/
+
+# Tests
+.pytest_cache/
