@@ -943,6 +943,105 @@ class IssueCreationTests(APITestCase):
         self.assertEqual(float(issue.latitude), 27.7172)
         self.assertEqual(float(issue.longitude), 85.3240)
 
+    def test_public_issue_list_includes_status_priority_and_category(self):
+        Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title=self.issue_data["title"],
+            description=self.issue_data["description"],
+            latitude=self.issue_data["latitude"],
+            longitude=self.issue_data["longitude"],
+            status="In Progress",
+            priority="High",
+        )
+
+        response = self.client.get(reverse("issue-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        public_issue = response.data["results"][0]
+
+        self.assertEqual(public_issue["status"], "In Progress")
+        self.assertEqual(public_issue["priority"], "High")
+        self.assertEqual(public_issue["category"], self.category.id)
+        self.assertEqual(
+            public_issue["category_details"],
+            {
+                "id": self.category.id,
+                "name_en": self.category.category_name_en,
+                "name_ne": self.category.category_name_ne,
+            },
+        )
+
+    def test_public_issue_detail_includes_status_priority_and_category(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title=self.issue_data["title"],
+            description=self.issue_data["description"],
+            latitude=self.issue_data["latitude"],
+            longitude=self.issue_data["longitude"],
+            status="Resolved",
+            priority="Urgent",
+        )
+
+        response = self.client.get(
+            reverse("issue-detail", args=[issue.id])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], "Resolved")
+        self.assertEqual(response.data["priority"], "Urgent")
+        self.assertEqual(
+            response.data["category_details"]["name_en"],
+            self.category.category_name_en,
+        )
+
+    def test_public_issue_responses_do_not_expose_reporter(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title=self.issue_data["title"],
+            description=self.issue_data["description"],
+            latitude=self.issue_data["latitude"],
+            longitude=self.issue_data["longitude"],
+        )
+
+        list_issue = self.client.get(reverse("issue-list")).data["results"][0]
+        detail_issue = self.client.get(
+            reverse("issue-detail", args=[issue.id])
+        ).data
+
+        for public_issue in [list_issue, detail_issue]:
+            self.assertNotIn("user", public_issue)
+            self.assertNotIn("assigned_to", public_issue)
+
+    def test_reporter_cannot_set_status_or_priority_when_creating(self):
+        self.client.force_authenticate(user=self.user)
+
+        data = {
+            **self.issue_data,
+            "status": "Resolved",
+            "priority": "Urgent",
+        }
+
+        response = self.client.post(self.url, data, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["status"], "Submitted")
+        self.assertEqual(response.data["priority"], "Medium")
+        self.assertEqual(
+            response.data["category_details"]["id"],
+            self.category.id,
+        )
+
+        issue = Issue.objects.get(pk=response.data["id"])
+        self.assertEqual(issue.status, "Submitted")
+        self.assertEqual(issue.priority, "Medium")
+
     def test_guest_can_view_issue_details(self):
         issue = Issue.objects.create(
             user=self.user,

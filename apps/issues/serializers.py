@@ -25,6 +25,15 @@ ALLOWED_IMAGE_CONTENT_TYPES = [
     'image/webp',
 ]
 
+
+def get_category_details(issue):
+    return {
+        'id': issue.category.id,
+        'name_en': issue.category.category_name_en,
+        'name_ne': issue.category.category_name_ne,
+    }
+
+
 class IssueSerializer(serializers.ModelSerializer):
     vote_count = serializers.IntegerField(
         source='votes.count',
@@ -36,17 +45,22 @@ class IssueSerializer(serializers.ModelSerializer):
         read_only=True
     )
 
+    category_details = serializers.SerializerMethodField()
+
     class Meta:
         model = Issue
         fields = [
             'id',
             'category',
+            'category_details',
             'ward',
             'ward_details',
             'title',
             'description',
             'latitude',
             'longitude',
+            'status',
+            'priority',
             'vote_count',
             'created_at',
             'updated_at',
@@ -54,10 +68,14 @@ class IssueSerializer(serializers.ModelSerializer):
         read_only_fields = [
             'id',
             'created_at',
+            'status',
             'priority',
             'updated_at',
             'vote_count',
         ]
+
+    def get_category_details(self, obj):
+        return get_category_details(obj)
 
     def validate_category(self, value):
         if not value.is_active:
@@ -81,21 +99,29 @@ class PublicIssueSerializer(serializers.ModelSerializer):
         read_only=True
     )
 
+    category_details = serializers.SerializerMethodField()
+
     class Meta:
         model = Issue
         fields = [
             'id',
             'category',
+            'category_details',
             'ward',
             'ward_details',
             'title',
             'description',
             'latitude',
             'longitude',
+            'status',
+            'priority',
             'vote_count',
             'created_at',
             'updated_at',
         ]
+
+    def get_category_details(self, obj):
+        return get_category_details(obj)
 
     def get_latitude(self, obj):
         return round(float(obj.latitude), PUBLIC_COORDINATE_DECIMALS)
