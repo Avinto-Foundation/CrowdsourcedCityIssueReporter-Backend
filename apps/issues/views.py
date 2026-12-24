@@ -56,6 +56,7 @@ from .serializers import (
     IssueAssignmentHistorySerializer,
     AdminIssueSerializer,
     AdminIssueFlagSerializer,
+    AdminReopenRequestSerializer,
     IssueFlagReviewSerializer,
     IssueVisibilitySerializer,
     IssueCommentRemovalSerializer,
@@ -1282,6 +1283,58 @@ class AdminIssueFlagListView(generics.ListAPIView):
                 raise ValidationError("Invalid flag reason.")
 
             queryset = queryset.filter(reason=reason)
+
+        return queryset
+
+
+class AdminReopenRequestListView(generics.ListAPIView):
+    """
+    List reopening requests for review: District Admins see their own
+    district, Superadmins see every request. Filter with ?status=Pending.
+    """
+    serializer_class = AdminReopenRequestSerializer
+    permission_classes = [IsDistrictAdminOrSuperadmin]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "status",
+                OpenApiTypes.STR,
+                enum=[
+                    choice[0]
+                    for choice in IssueReopenRequest.STATUS_CHOICES
+                ],
+            ),
+        ],
+    )
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
+
+    def get_queryset(self):
+        queryset = IssueReopenRequest.objects.select_related(
+            'issue',
+            'user__role',
+            'reviewed_by__role',
+        ).order_by('-created_at')
+
+        user = self.request.user
+
+        if user.role.role_name == 'District Admin':
+            queryset = queryset.filter(
+                issue__ward__municipality__district_id=user.district_id
+            )
+
+        status_value = self.request.query_params.get('status')
+
+        if status_value is not None:
+            allowed_statuses = [
+                choice[0] for choice in IssueReopenRequest.STATUS_CHOICES
+            ]
+
+            if status_value not in allowed_statuses:
+                raise ValidationError("Invalid reopening request status.")
+
+            queryset = queryset.filter(status=status_value)
 
         return queryset
 

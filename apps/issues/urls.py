@@ -30,6 +30,7 @@ from .views import (
     AdminIssueDetailView,
     StaffAssignedIssueListView,
     AdminIssueFlagListView,
+    AdminReopenRequestListView,
     IssueFlagReviewView,
     IssueVisibilityView,
     IssuePriorityUpdateView,
@@ -239,6 +240,12 @@ urlpatterns = [
         '<int:pk>/reopen/',
         IssueReopenRequestCreateView.as_view(),
         name='issue-reopen-request'
+    ),
+
+    path(
+        'reopen-requests/',
+        AdminReopenRequestListView.as_view(),
+        name='admin-reopen-request-list'
     ),
 
     path(

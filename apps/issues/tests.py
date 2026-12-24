@@ -26,6 +26,7 @@ from apps.issues.models import (
     IssueStatusHistory,
     IssueAssignmentHistory,
     IssuePriorityHistory,
+    IssueReopenRequest,
 )
 
 
@@ -8467,3 +8468,188 @@ class ExpiredCookiePublicAccessTests(APITestCase):
         self.assertEqual(profile.status_code, status.HTTP_200_OK)
         self.assertEqual(profile.data["username"], "cookieuser")
         self.assertIn("user_vote", detail.data)
+
+
+class AdminReopenRequestListTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        staff_role = Role.objects.get(role_name="Municipality Staff")
+        admin_role = Role.objects.get(role_name="District Admin")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        district = District.objects.create(district_name="Reopen District")
+        municipality = Municipality.objects.create(
+            district=district,
+            municipality_name="Reopen Municipality",
+        )
+        self.ward = Ward.objects.create(
+            municipality=municipality,
+            ward_number=1,
+        )
+
+        other_district = District.objects.create(
+            district_name="Other Reopen District"
+        )
+        other_municipality = Municipality.objects.create(
+            district=other_district,
+            municipality_name="Other Reopen Municipality",
+        )
+        self.other_ward = Ward.objects.create(
+            municipality=other_municipality,
+            ward_number=1,
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Street Lights",
+            category_name_ne="सडक बत्ती",
+            description_en="Broken street lights",
+            description_ne="बिग्रेका सडक बत्ती",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username.title(),
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("reopenreporter", registered_role)
+        self.staff = create_user(
+            "reopenstaff",
+            staff_role,
+            municipality=municipality,
+            district=district,
+        )
+        self.district_admin = create_user(
+            "reopenadmin",
+            admin_role,
+            district=district,
+        )
+        self.superadmin = create_user("reopensuper", superadmin_role)
+
+        self.pending = self.create_request("Pending request issue")
+        self.rejected = self.create_request(
+            "Rejected request issue",
+            status="Rejected",
+            reviewed_by=self.district_admin,
+            review_remarks="The light was repaired.",
+            reviewed_at=timezone.now(),
+        )
+        self.other_district_request = self.create_request(
+            "Other district issue",
+            ward=self.other_ward,
+        )
+
+        self.url = reverse("admin-reopen-request-list")
+
+    def create_request(self, title, ward=None, **extra):
+        issue = Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=ward or self.ward,
+            title=title,
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+            status="Resolved",
+        )
+
+        return IssueReopenRequest.objects.create(
+            issue=issue,
+            user=self.reporter,
+            reason="The problem came back.",
+            **extra,
+        )
+
+    def get_ids(self, response):
+        return {item["id"] for item in response.data["results"]}
+
+    def test_district_admin_sees_only_requests_in_their_district(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.get_ids(response),
+            {self.pending.id, self.rejected.id},
+        )
+
+    def test_superadmin_sees_all_requests(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 3)
+
+    def test_status_filter_returns_pending_requests(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(self.url, {"status": "Pending"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            self.get_ids(response),
+            {self.pending.id, self.other_district_request.id},
+        )
+
+    def test_invalid_status_filter_is_rejected(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(self.url, {"status": "Unknown"})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_response_includes_issue_requester_and_review_details(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.get(self.url, {"status": "Rejected"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        item = response.data["results"][0]
+
+        self.assertEqual(item["id"], self.rejected.id)
+        self.assertEqual(
+            item["issue"],
+            {
+                "id": self.rejected.issue.id,
+                "title": "Rejected request issue",
+                "status": "Resolved",
+                "priority": "Medium",
+            },
+        )
+        self.assertEqual(item["requested_by"]["id"], self.reporter.id)
+        self.assertNotIn("email", item["requested_by"])
+        self.assertEqual(item["reason"], "The problem came back.")
+        self.assertEqual(item["reviewed_by"]["id"], self.district_admin.id)
+        self.assertEqual(item["review_remarks"], "The light was repaired.")
+        self.assertIsNotNone(item["reviewed_at"])
+
+    def test_pending_request_has_no_reviewer(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.get(self.url, {"status": "Pending"})
+
+        self.assertIsNone(response.data["results"][0]["reviewed_by"])
+
+    def test_staff_and_registered_users_cannot_list_requests(self):
+        for user in [self.staff, self.reporter]:
+            self.client.force_authenticate(user=user)
+
+            response = self.client.get(self.url)
+
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_guests_cannot_list_requests(self):
+        response = self.client.get(self.url)
+
+        self.assertIn(
+            response.status_code,
+            [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
+        )
