@@ -2378,7 +2378,23 @@ class IssueCreationTests(APITestCase):
             status.HTTP_401_UNAUTHORIZED
         )
 
-    def test_municipality_staff_cannot_view_notifications(self):
+    def test_municipality_staff_can_view_own_notifications(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        IssueNotification.objects.create(
+            issue=issue,
+            recipient=self.staff_user,
+            message="Issue assigned to you.",
+        )
+
         self.client.force_authenticate(user=self.staff_user)
 
         response = self.client.get(
@@ -2387,7 +2403,12 @@ class IssueCreationTests(APITestCase):
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_403_FORBIDDEN
+            status.HTTP_200_OK
+        )
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(
+            response.data["results"][0]["message"],
+            "Issue assigned to you.",
         )
 
     def test_registered_user_can_mark_own_notification_as_read(self):
@@ -2473,20 +2494,39 @@ class IssueCreationTests(APITestCase):
             status.HTTP_401_UNAUTHORIZED
         )
 
-    def test_municipality_staff_cannot_mark_notification_as_read(self):
+    def test_municipality_staff_can_mark_own_notification_as_read(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Test Issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        notification = IssueNotification.objects.create(
+            issue=issue,
+            recipient=self.staff_user,
+            message="Issue assigned to you.",
+        )
+
         self.client.force_authenticate(user=self.staff_user)
 
         response = self.client.patch(
             reverse(
                 "issue-notification-mark-read",
-                kwargs={"pk": 1}
+                kwargs={"pk": notification.id}
             )
         )
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_403_FORBIDDEN
+            status.HTTP_200_OK
         )
+
+        notification.refresh_from_db()
+        self.assertTrue(notification.is_read)
 
     def test_marking_nonexistent_notification_returns_404(self):
         self.client.force_authenticate(user=self.user)
@@ -5104,3 +5144,326 @@ class MyIssuesTests(APITestCase):
             response = self.client.get(url)
 
             self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class IssueNotificationTriggerTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        staff_role = Role.objects.get(role_name="Municipality Staff")
+        admin_role = Role.objects.get(role_name="District Admin")
+
+        self.district = District.objects.create(district_name="Test District")
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Test Municipality",
+        )
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username,
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("notifyreporter", registered_role)
+        self.follower = create_user("notifyfollower", registered_role)
+        self.staff = create_user(
+            "notifystaff",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.second_staff = create_user(
+            "notifystaff2",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.district_admin = create_user(
+            "notifyadmin",
+            admin_role,
+            district=self.district,
+        )
+
+    def create_issue(self, **extra):
+        return Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title="Pothole on Main Road",
+            description="There is a large pothole.",
+            latitude=27.7172,
+            longitude=85.3240,
+            **extra,
+        )
+
+    def notifications_for(self, user):
+        return list(
+            IssueNotification.objects.filter(
+                recipient=user
+            ).order_by("created_at", "id")
+        )
+
+    def assign(self, issue, staff):
+        self.client.force_authenticate(user=self.district_admin)
+
+        return self.client.patch(
+            reverse("issue-assign", args=[issue.id]),
+            {"assigned_to": staff.id},
+            format="json",
+        )
+
+    def update_status(self, issue, new_status):
+        self.client.force_authenticate(user=self.staff)
+
+        return self.client.patch(
+            reverse("issue-status-update", args=[issue.id]),
+            {"status": new_status},
+            format="json",
+        )
+
+    def test_reporter_is_notified_when_issue_is_submitted(self):
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            reverse("issue-create"),
+            {
+                "category": self.category.id,
+                "ward": self.ward.id,
+                "title": "Broken streetlight",
+                "description": "The streetlight is not working.",
+                "latitude": 27.7172,
+                "longitude": 85.3240,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        notifications = self.notifications_for(self.reporter)
+
+        self.assertEqual(len(notifications), 1)
+        self.assertEqual(notifications[0].issue_id, response.data["id"])
+        self.assertIn("has been submitted", notifications[0].message)
+        self.assertFalse(notifications[0].is_read)
+
+    def test_assignment_notifies_staff_reporter_and_followers(self):
+        issue = self.create_issue()
+        IssueSubscription.objects.create(issue=issue, user=self.follower)
+
+        response = self.assign(issue, self.staff)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        staff_notifications = self.notifications_for(self.staff)
+        self.assertEqual(len(staff_notifications), 1)
+        self.assertIn("assigned to you", staff_notifications[0].message)
+
+        reporter_notifications = self.notifications_for(self.reporter)
+        self.assertEqual(len(reporter_notifications), 1)
+        self.assertIn(
+            "from Submitted to Assigned",
+            reporter_notifications[0].message,
+        )
+
+        follower_notifications = self.notifications_for(self.follower)
+        self.assertEqual(len(follower_notifications), 1)
+        self.assertIn("you follow", follower_notifications[0].message)
+
+        self.assertEqual(self.notifications_for(self.district_admin), [])
+
+    def test_reassignment_notifies_only_new_staff_member(self):
+        issue = self.create_issue()
+        self.assign(issue, self.staff)
+        IssueNotification.objects.all().delete()
+
+        response = self.assign(issue, self.second_staff)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(self.notifications_for(self.second_staff)), 1)
+        self.assertEqual(self.notifications_for(self.staff), [])
+        self.assertEqual(self.notifications_for(self.reporter), [])
+
+    def test_status_change_notifies_reporter_and_followers(self):
+        issue = self.create_issue(status="Assigned", assigned_to=self.staff)
+        IssueSubscription.objects.create(issue=issue, user=self.follower)
+
+        response = self.update_status(issue, "In Progress")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        reporter_notifications = self.notifications_for(self.reporter)
+        self.assertEqual(len(reporter_notifications), 1)
+        self.assertIn(
+            "from Assigned to In Progress",
+            reporter_notifications[0].message,
+        )
+
+        self.assertEqual(len(self.notifications_for(self.follower)), 1)
+        self.assertEqual(self.notifications_for(self.staff), [])
+
+    def test_reporter_is_notified_when_issue_is_resolved(self):
+        issue = self.create_issue(
+            status="In Progress",
+            assigned_to=self.staff,
+        )
+
+        self.update_status(issue, "Resolved")
+
+        reporter_notifications = self.notifications_for(self.reporter)
+
+        self.assertEqual(len(reporter_notifications), 1)
+        self.assertIn("has been resolved", reporter_notifications[0].message)
+        self.assertIn("within 7 days", reporter_notifications[0].message)
+
+    def test_reporter_following_own_issue_is_notified_once(self):
+        issue = self.create_issue(status="Assigned", assigned_to=self.staff)
+        IssueSubscription.objects.create(issue=issue, user=self.reporter)
+
+        self.update_status(issue, "In Progress")
+
+        self.assertEqual(len(self.notifications_for(self.reporter)), 1)
+
+    def test_reporter_is_notified_when_someone_comments(self):
+        issue = self.create_issue()
+
+        self.client.force_authenticate(user=self.follower)
+        response = self.client.post(
+            reverse("issue-comment-list-create", args=[issue.id]),
+            {"content": "This is getting worse."},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        reporter_notifications = self.notifications_for(self.reporter)
+        self.assertEqual(len(reporter_notifications), 1)
+        self.assertIn("New comment", reporter_notifications[0].message)
+
+    def test_reporter_is_not_notified_about_own_comment(self):
+        issue = self.create_issue()
+
+        self.client.force_authenticate(user=self.reporter)
+        self.client.post(
+            reverse("issue-comment-list-create", args=[issue.id]),
+            {"content": "Adding more details."},
+            format="json",
+        )
+
+        self.assertEqual(self.notifications_for(self.reporter), [])
+
+    def test_approved_reopening_notifies_requester_once_and_followers(self):
+        issue = self.create_issue(status="Resolved", assigned_to=self.staff)
+        IssueSubscription.objects.create(issue=issue, user=self.follower)
+        IssueStatusHistory.objects.create(
+            issue=issue,
+            previous_status="In Progress",
+            new_status="Resolved",
+            changed_by=self.staff,
+        )
+
+        self.client.force_authenticate(user=self.reporter)
+        reopen_response = self.client.post(
+            reverse("issue-reopen-request", args=[issue.id]),
+            {"reason": "The pothole has reappeared."},
+            format="json",
+        )
+
+        self.client.force_authenticate(user=self.district_admin)
+        review_response = self.client.patch(
+            reverse(
+                "issue-reopen-request-review",
+                args=[reopen_response.data["id"]],
+            ),
+            {"status": "Approved"},
+            format="json",
+        )
+
+        self.assertEqual(review_response.status_code, status.HTTP_200_OK)
+
+        reporter_notifications = self.notifications_for(self.reporter)
+        self.assertEqual(len(reporter_notifications), 1)
+        self.assertIn("approved", reporter_notifications[0].message)
+
+        follower_notifications = self.notifications_for(self.follower)
+        self.assertEqual(len(follower_notifications), 1)
+        self.assertIn(
+            "from Resolved to Under Review",
+            follower_notifications[0].message,
+        )
+
+    def test_long_titles_are_shortened_in_notifications(self):
+        issue = self.create_issue(status="Assigned", assigned_to=self.staff)
+        issue.title = "A" * 255
+        issue.save(update_fields=["title"])
+
+        self.update_status(issue, "In Progress")
+
+        message = self.notifications_for(self.reporter)[0].message
+
+        self.assertLessEqual(len(message), 255)
+        self.assertIn("...", message)
+
+    def test_unread_count_and_mark_all_as_read(self):
+        issue = self.create_issue()
+
+        for message in ["First", "Second"]:
+            IssueNotification.objects.create(
+                issue=issue,
+                recipient=self.reporter,
+                message=message,
+            )
+
+        other_notification = IssueNotification.objects.create(
+            issue=issue,
+            recipient=self.follower,
+            message="Not yours",
+        )
+
+        self.client.force_authenticate(user=self.reporter)
+
+        count_response = self.client.get(
+            reverse("issue-notification-unread-count")
+        )
+        self.assertEqual(count_response.data["unread_count"], 2)
+
+        read_all_response = self.client.patch(
+            reverse("issue-notification-mark-all-read")
+        )
+        self.assertEqual(read_all_response.data["marked_as_read"], 2)
+
+        count_response = self.client.get(
+            reverse("issue-notification-unread-count")
+        )
+        self.assertEqual(count_response.data["unread_count"], 0)
+
+        other_notification.refresh_from_db()
+        self.assertFalse(other_notification.is_read)
+
+    def test_guest_cannot_use_notification_count_endpoints(self):
+        for method, url_name in [
+            ("get", "issue-notification-unread-count"),
+            ("patch", "issue-notification-mark-all-read"),
+        ]:
+            response = getattr(self.client, method)(reverse(url_name))
+
+            self.assertIn(
+                response.status_code,
+                [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
+            )

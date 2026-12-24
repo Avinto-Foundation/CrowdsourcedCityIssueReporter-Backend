@@ -49,6 +49,13 @@ from .serializers import (
     IssueFeedbackSerializer,
 )
 
+from .notifications import (
+    notify_issue_submitted,
+    notify_issue_assigned,
+    notify_status_changed,
+    notify_new_comment,
+)
+
 from .permissions import (
     IsRegisteredUser,
     IsDistrictAdminOrSuperadmin,
@@ -67,7 +74,9 @@ class IssueCreateView(generics.CreateAPIView):
     permission_classes = [IsRegisteredUser]
 
     def perform_create(self, serializer):
-        serializer.save(user=self.request.user)
+        issue = serializer.save(user=self.request.user)
+
+        notify_issue_submitted(issue)
 
 
 class IssueDuplicateCheckView(APIView):
@@ -508,10 +517,12 @@ class IssueCommentListCreateView(generics.ListCreateAPIView):
         except Issue.DoesNotExist:
             raise NotFound("Issue not found.")
 
-        serializer.save(
+        comment = serializer.save(
             issue=issue,
             user=self.request.user
         )
+
+        notify_new_comment(issue, comment)
 
 
 class IssueCommentDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -588,7 +599,7 @@ class IssueSubscriptionDeleteView(generics.DestroyAPIView):
 
 class IssueNotificationListView(generics.ListAPIView):
     serializer_class = IssueNotificationSerializer
-    permission_classes = [IsRegisteredUser]
+    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         return IssueNotification.objects.filter(
@@ -598,7 +609,7 @@ class IssueNotificationListView(generics.ListAPIView):
 
 class IssueNotificationMarkAsReadView(generics.UpdateAPIView):
     serializer_class = IssueNotificationSerializer
-    permission_classes = [IsRegisteredUser]
+    permission_classes = [IsAuthenticated]
     http_method_names = ['patch']
 
     def get_queryset(self):
@@ -608,6 +619,30 @@ class IssueNotificationMarkAsReadView(generics.UpdateAPIView):
 
     def perform_update(self, serializer):
         serializer.save(is_read=True)
+
+
+class IssueNotificationUnreadCountView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        unread_count = IssueNotification.objects.filter(
+            recipient=request.user,
+            is_read=False,
+        ).count()
+
+        return Response({"unread_count": unread_count})
+
+
+class IssueNotificationMarkAllAsReadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request):
+        updated_count = IssueNotification.objects.filter(
+            recipient=request.user,
+            is_read=False,
+        ).update(is_read=True)
+
+        return Response({"marked_as_read": updated_count})
 
 
 class IssueAssignmentView(APIView):
@@ -648,8 +683,13 @@ class IssueAssignmentView(APIView):
                 partial=True
             )
 
+            previous_assignee_id = issue.assigned_to_id
+
             serializer.is_valid(raise_exception=True)
             serializer.save()
+
+            if issue.assigned_to_id != previous_assignee_id:
+                notify_issue_assigned(issue, request.user)
 
             if issue.status in ['Submitted', 'Under Review']:
                 previous_status = issue.status
@@ -663,6 +703,12 @@ class IssueAssignmentView(APIView):
                     new_status='Assigned',
                     changed_by=request.user,
                     remarks='Issue assigned to Municipality Staff.'
+                )
+
+                notify_status_changed(
+                    issue,
+                    previous_status,
+                    request.user,
                 )
 
         return Response(
@@ -738,6 +784,12 @@ class IssueStatusUpdateView(APIView):
                 new_status=new_status,
                 changed_by=request.user,
                 remarks=remarks
+            )
+
+            notify_status_changed(
+                issue,
+                previous_status,
+                request.user,
             )
 
         return Response(
@@ -929,6 +981,14 @@ class IssueReopenRequestReviewView(APIView):
                     new_status='Under Review',
                     changed_by=request.user,
                     remarks=f"Issue reopened. {review_remarks}"
+                )
+
+                # The requester receives the decision notification below.
+                notify_status_changed(
+                    issue,
+                    previous_status,
+                    request.user,
+                    exclude=[reopen_request.user],
                 )
 
             IssueNotification.objects.create(
