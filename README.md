@@ -191,9 +191,9 @@ All routes are under `/api/`. "Public" means no login is needed.
 | POST | `create/` | Registered User | Report an issue; location must be inside the Kathmandu Valley (`ISSUE_LOCATION_BOUNDS` in settings) |
 | POST | `check-duplicates/` | Registered User | Find same-category issues within 100 m |
 | GET, PUT, PATCH, DELETE | `<id>/edit-delete/` | Reporter | Edit or delete own issue while Submitted or Under Review |
-| GET | `<id>/images/` | Public | List image metadata |
-| POST | `<id>/images/` | Reporter / assigned staff / admins | Upload a JPEG, PNG or WebP image (`image_type` = `Reporter` or `Progress`; max 3 each, 5 MB) |
-| GET | `images/<id>/` | Public | Image file |
+| GET | `<id>/images/` | Public | List image metadata. Hidden issues: reporter and responsible staff only |
+| POST | `<id>/images/` | Reporter / assigned staff / admins | Upload a JPEG, PNG or WebP image (`image_type` = `Reporter` or `Progress`; max 3 each, 5 MB). Hidden issues accept no new images |
+| GET | `images/<id>/` | Public | Image file. Images of hidden issues: reporter and responsible staff only |
 | DELETE | `images/<id>/delete/` | Reporter | Delete own reporter image while editable |
 | POST | `<id>/vote/` | Registered User | Vote (`vote_type`: `Up` (default) or `Down`); sending the other type switches the vote |
 | DELETE | `<id>/unvote/` | Registered User | Remove your vote |

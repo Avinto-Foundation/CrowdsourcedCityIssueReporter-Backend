@@ -9004,3 +9004,161 @@ class IssuePriorityHistoryViewTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class HiddenIssuePhotoTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        admin_role = Role.objects.get(role_name="District Admin")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        district = District.objects.create(district_name="Photo District")
+        municipality = Municipality.objects.create(
+            district=district,
+            municipality_name="Photo Municipality",
+        )
+        ward = Ward.objects.create(municipality=municipality, ward_number=1)
+        other_district = District.objects.create(
+            district_name="Other Photo District"
+        )
+
+        category = Category.objects.create(
+            category_name_en="Garbage",
+            category_name_ne="फोहोर",
+            description_en="Garbage problems",
+            description_ne="फोहोर समस्या",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username.title(),
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("photoreporter", registered_role)
+        self.other_user = create_user("photoother", registered_role)
+        self.district_admin = create_user(
+            "photoadmin",
+            admin_role,
+            district=district,
+        )
+        self.other_district_admin = create_user(
+            "photootheradmin",
+            admin_role,
+            district=other_district,
+        )
+        self.superadmin = create_user("photosuper", superadmin_role)
+
+        self.issue = Issue.objects.create(
+            user=self.reporter,
+            category=category,
+            ward=ward,
+            title="Garbage pile",
+            description="Garbage has not been collected.",
+            latitude=27.7172,
+            longitude=85.3240,
+            is_hidden=True,
+        )
+        self.image = IssueImage.objects.create(
+            issue=self.issue,
+            uploaded_by=self.reporter,
+            image_data=self.make_image().read(),
+            file_name="photo.png",
+            content_type="image/png",
+            image_type="Reporter",
+        )
+
+        self.list_url = reverse(
+            "issue-image-list-create",
+            kwargs={"pk": self.issue.id},
+        )
+        self.detail_url = reverse(
+            "issue-image-detail",
+            kwargs={"pk": self.image.id},
+        )
+
+    def make_image(self):
+        buffer = BytesIO()
+        Image.new("RGB", (20, 20), color="blue").save(buffer, format="PNG")
+
+        return SimpleUploadedFile(
+            "photo.png",
+            buffer.getvalue(),
+            content_type="image/png",
+        )
+
+    def test_hidden_issue_photos_are_not_public(self):
+        for user in [None, self.other_user, self.other_district_admin]:
+            self.client.force_authenticate(user=user)
+
+            list_response = self.client.get(self.list_url)
+            detail_response = self.client.get(self.detail_url)
+
+            self.assertEqual(
+                list_response.status_code,
+                status.HTTP_404_NOT_FOUND,
+            )
+            self.assertEqual(
+                detail_response.status_code,
+                status.HTTP_404_NOT_FOUND,
+            )
+
+    def test_reporter_and_responsible_admins_can_view_hidden_photos(self):
+        for user in [self.reporter, self.district_admin, self.superadmin]:
+            self.client.force_authenticate(user=user)
+
+            list_response = self.client.get(self.list_url)
+            detail_response = self.client.get(self.detail_url)
+
+            self.assertEqual(list_response.status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                [image["id"] for image in list_response.data["results"]],
+                [self.image.id],
+            )
+            self.assertEqual(detail_response.status_code, status.HTTP_200_OK)
+            self.assertEqual(detail_response["Content-Type"], "image/png")
+
+    def test_photos_of_visible_issues_stay_public(self):
+        Issue.objects.filter(pk=self.issue.pk).update(is_hidden=False)
+
+        list_response = self.client.get(self.list_url)
+        detail_response = self.client.get(self.detail_url)
+
+        self.assertEqual(list_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail_response.status_code, status.HTTP_200_OK)
+
+    def test_reporter_cannot_upload_photos_to_hidden_issue(self):
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.list_url,
+            {"image": self.make_image(), "image_type": "Reporter"},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(IssueImage.objects.filter(issue=self.issue).count(), 1)
+
+    def test_admin_cannot_upload_progress_photos_to_hidden_issue(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.post(
+            self.list_url,
+            {"image": self.make_image(), "image_type": "Progress"},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_photo_list_for_missing_issue_returns_404(self):
+        response = self.client.get(
+            reverse("issue-image-list-create", kwargs={"pk": 999999})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
