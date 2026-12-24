@@ -100,6 +100,24 @@ def notify_status_changed(issue, previous_status, changed_by,
     )
 
 
+def notify_priority_changed(issue, previous_priority, changed_by):
+    notify_users(
+        issue,
+        [issue.user],
+        f'The priority of your issue #{issue.id} "{short_title(issue)}" '
+        f'changed from {previous_priority} to {issue.priority}.',
+        exclude=[changed_by],
+    )
+
+    notify_users(
+        issue,
+        get_subscribers(issue),
+        f'The priority of issue #{issue.id} "{short_title(issue)}" you '
+        f'follow changed from {previous_priority} to {issue.priority}.',
+        exclude=[changed_by, issue.user],
+    )
+
+
 def notify_new_comment(issue, comment):
     notify_users(
         issue,

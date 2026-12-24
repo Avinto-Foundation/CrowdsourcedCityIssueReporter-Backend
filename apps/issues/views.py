@@ -30,6 +30,7 @@ from .models import (
     IssueNotification,
     IssueStatusHistory,
     IssueAssignmentHistory,
+    IssuePriorityHistory,
     IssueReopenRequest,
     IssueFeedback,
 )
@@ -47,6 +48,8 @@ from .serializers import (
     IssueNotificationSerializer,
     IssueStatusHistorySerializer,
     IssueAssignmentHistorySerializer,
+    IssuePriorityUpdateSerializer,
+    IssuePriorityHistorySerializer,
     IssueReopenRequestSerializer,
     IssueFeedbackSerializer,
 )
@@ -55,6 +58,7 @@ from .notifications import (
     notify_issue_submitted,
     notify_issue_assigned,
     notify_status_changed,
+    notify_priority_changed,
     notify_new_comment,
 )
 
@@ -722,6 +726,84 @@ class IssueAssignmentView(APIView):
 
         return Response(
             serializer.data,
+            status=status.HTTP_200_OK
+        )
+
+
+class IssuePriorityUpdateView(APIView):
+    permission_classes = [IsDistrictAdminOrSuperadmin]
+
+    def patch(self, request, pk):
+        serializer = IssuePriorityUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        new_priority = serializer.validated_data['priority']
+        remarks = serializer.validated_data.get('remarks', '')
+
+        with transaction.atomic():
+            try:
+                issue = Issue.objects.select_for_update().select_related(
+                    'ward__municipality'
+                ).get(pk=pk)
+            except Issue.DoesNotExist:
+                return Response(
+                    {"detail": "Issue not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            if (
+                request.user.role.role_name == "District Admin"
+                and request.user.district_id
+                != issue.ward.municipality.district_id
+            ):
+                return Response(
+                    {
+                        "detail": (
+                            "You cannot change the priority of issues "
+                            "outside your district."
+                        )
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            if issue.status in ['Resolved', 'Closed']:
+                return Response(
+                    {
+                        "detail": (
+                            "Priority cannot be changed for resolved "
+                            "or closed issues."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if issue.priority == new_priority:
+                return Response(
+                    {
+                        "priority": (
+                            f"The issue priority is already {new_priority}."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            previous_priority = issue.priority
+
+            issue.priority = new_priority
+            issue.save(update_fields=['priority', 'updated_at'])
+
+            history = IssuePriorityHistory.objects.create(
+                issue=issue,
+                previous_priority=previous_priority,
+                new_priority=new_priority,
+                changed_by=request.user,
+                remarks=remarks,
+            )
+
+            notify_priority_changed(issue, previous_priority, request.user)
+
+        return Response(
+            IssuePriorityHistorySerializer(history).data,
             status=status.HTTP_200_OK
         )
 

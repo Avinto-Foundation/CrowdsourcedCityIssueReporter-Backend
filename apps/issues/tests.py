@@ -24,6 +24,7 @@ from apps.issues.models import (
     IssueNotification,
     IssueStatusHistory,
     IssueAssignmentHistory,
+    IssuePriorityHistory,
 )
 
 
@@ -5664,6 +5665,230 @@ class IssueAssignmentHistoryTests(APITestCase):
 
         response = self.client.get(
             reverse("issue-assignment-history", args=[99999])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class IssuePriorityUpdateTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        staff_role = Role.objects.get(role_name="Municipality Staff")
+        admin_role = Role.objects.get(role_name="District Admin")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        self.district = District.objects.create(district_name="Test District")
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Test Municipality",
+        )
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+        self.other_district = District.objects.create(
+            district_name="Other District"
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username,
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("priorityreporter", registered_role)
+        self.follower = create_user("priorityfollower", registered_role)
+        self.staff = create_user(
+            "prioritystaff",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.district_admin = create_user(
+            "priorityadmin",
+            admin_role,
+            district=self.district,
+        )
+        self.other_district_admin = create_user(
+            "priorityotheradmin",
+            admin_role,
+            district=self.other_district,
+        )
+        self.superadmin = create_user("prioritysuper", superadmin_role)
+
+        self.issue = Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title="Pothole on Main Road",
+            description="There is a large pothole.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.url = reverse("issue-priority-update", args=[self.issue.id])
+
+    def change_priority(self, user, data):
+        self.client.force_authenticate(user=user)
+        return self.client.patch(self.url, data, format="json")
+
+    def test_district_admin_can_change_priority_in_own_district(self):
+        response = self.change_priority(
+            self.district_admin,
+            {"priority": "Urgent", "remarks": "Busy road near a school."},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["previous_priority"], "Medium")
+        self.assertEqual(response.data["new_priority"], "Urgent")
+        self.assertEqual(
+            response.data["remarks"],
+            "Busy road near a school.",
+        )
+
+        self.issue.refresh_from_db()
+        self.assertEqual(self.issue.priority, "Urgent")
+
+    def test_priority_change_is_recorded_in_history(self):
+        self.change_priority(self.district_admin, {"priority": "High"})
+        self.change_priority(self.superadmin, {"priority": "Low"})
+
+        history = list(
+            IssuePriorityHistory.objects.filter(
+                issue=self.issue
+            ).order_by("id")
+        )
+
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history[0].previous_priority, "Medium")
+        self.assertEqual(history[0].new_priority, "High")
+        self.assertEqual(history[0].changed_by, self.district_admin)
+        self.assertEqual(history[1].previous_priority, "High")
+        self.assertEqual(history[1].new_priority, "Low")
+        self.assertEqual(history[1].changed_by, self.superadmin)
+
+    def test_superadmin_can_change_priority_anywhere(self):
+        response = self.change_priority(self.superadmin, {"priority": "High"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_district_admin_cannot_change_priority_outside_district(self):
+        response = self.change_priority(
+            self.other_district_admin,
+            {"priority": "High"},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.issue.refresh_from_db()
+        self.assertEqual(self.issue.priority, "Medium")
+
+    def test_staff_reporter_and_guest_cannot_change_priority(self):
+        for user in [self.staff, self.reporter]:
+            response = self.change_priority(user, {"priority": "High"})
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=None)
+        response = self.client.patch(
+            self.url,
+            {"priority": "High"},
+            format="json",
+        )
+        self.assertIn(
+            response.status_code,
+            [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
+        )
+
+        self.issue.refresh_from_db()
+        self.assertEqual(self.issue.priority, "Medium")
+
+    def test_invalid_priority_is_rejected(self):
+        response = self.change_priority(
+            self.district_admin,
+            {"priority": "Critical"},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(IssuePriorityHistory.objects.count(), 0)
+
+    def test_unchanged_priority_is_rejected(self):
+        response = self.change_priority(
+            self.district_admin,
+            {"priority": "Medium"},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(IssuePriorityHistory.objects.count(), 0)
+
+    def test_priority_cannot_change_for_resolved_or_closed_issues(self):
+        for issue_status in ["Resolved", "Closed"]:
+            self.issue.status = issue_status
+            self.issue.save(update_fields=["status"])
+
+            response = self.change_priority(
+                self.district_admin,
+                {"priority": "High"},
+            )
+
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        self.assertEqual(IssuePriorityHistory.objects.count(), 0)
+
+    def test_priority_change_notifies_reporter_and_followers(self):
+        IssueSubscription.objects.create(issue=self.issue, user=self.follower)
+
+        self.change_priority(self.district_admin, {"priority": "Urgent"})
+
+        reporter_notification = IssueNotification.objects.get(
+            recipient=self.reporter
+        )
+        follower_notification = IssueNotification.objects.get(
+            recipient=self.follower
+        )
+
+        self.assertIn(
+            "from Medium to Urgent",
+            reporter_notification.message,
+        )
+        self.assertIn("you follow", follower_notification.message)
+        self.assertFalse(
+            IssueNotification.objects.filter(
+                recipient=self.district_admin
+            ).exists()
+        )
+
+    def test_new_priority_is_shown_in_public_issue_detail(self):
+        self.change_priority(self.district_admin, {"priority": "High"})
+
+        self.client.force_authenticate(user=None)
+        response = self.client.get(
+            reverse("issue-detail", args=[self.issue.id])
+        )
+
+        self.assertEqual(response.data["priority"], "High")
+
+    def test_priority_change_for_nonexistent_issue_returns_404(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.patch(
+            reverse("issue-priority-update", args=[99999]),
+            {"priority": "High"},
+            format="json",
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
