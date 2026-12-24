@@ -114,6 +114,17 @@ class IssueComment(models.Model):
         related_name='issue_comments'
     )
     content = models.TextField()
+    # Removed comments are kept for moderation records but not shown.
+    is_removed = models.BooleanField(default=False)
+    removed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='removed_issue_comments'
+    )
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removal_reason = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

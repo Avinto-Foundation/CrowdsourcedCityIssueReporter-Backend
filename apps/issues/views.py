@@ -54,6 +54,7 @@ from .serializers import (
     AdminIssueFlagSerializer,
     IssueFlagReviewSerializer,
     IssueVisibilitySerializer,
+    IssueCommentRemovalSerializer,
     IssuePriorityUpdateSerializer,
     IssuePriorityHistorySerializer,
     IssueReopenRequestSerializer,
@@ -66,6 +67,7 @@ from .notifications import (
     notify_status_changed,
     notify_priority_changed,
     notify_visibility_changed,
+    notify_comment_removed,
     notify_new_comment,
 )
 
@@ -455,10 +457,7 @@ class IssueDetailView(generics.RetrieveAPIView):
 
         # Hidden issues stay visible to their reporter and the staff
         # responsible for them, and look like missing issues to others.
-        if issue.is_hidden and not (
-            issue.user_id == user.id
-            or is_responsible_for_issue(user, issue)
-        ):
+        if issue.is_hidden and not can_view_hidden_issue(user, issue):
             raise NotFound("No Issue matches the given query.")
 
         return issue
@@ -489,17 +488,48 @@ class IssueUpdateDeleteView(generics.RetrieveUpdateDestroyAPIView):
         return issue
 
 
+def can_view_hidden_issue(user, issue):
+    return issue.user_id == user.id or is_responsible_for_issue(user, issue)
+
+
+def get_viewable_issue(pk, user):
+    """
+    Return the issue, treating hidden issues as missing for users who
+    are neither the reporter nor responsible staff.
+    """
+    try:
+        issue = Issue.objects.select_related(
+            'ward__municipality'
+        ).get(pk=pk)
+    except Issue.DoesNotExist:
+        raise NotFound("Issue not found.")
+
+    if issue.is_hidden and not can_view_hidden_issue(user, issue):
+        raise NotFound("Issue not found.")
+
+    return issue
+
+
+def get_issue_for_interaction(pk, user):
+    """
+    Return an issue that can receive new votes, comments, flags or
+    subscriptions. Hidden issues accept none of these.
+    """
+    issue = get_viewable_issue(pk, user)
+
+    if issue.is_hidden:
+        raise ValidationError(
+            {"detail": "This issue is hidden and cannot be interacted with."}
+        )
+
+    return issue
+
+
 class IssueVoteView(APIView):
     permission_classes = [IsRegisteredUser]
 
     def post(self, request, pk):
-        try:
-            issue = Issue.objects.get(pk=pk)
-        except Issue.DoesNotExist:
-            return Response(
-                {"detail": "Issue not found."},
-                status=status.HTTP_404_NOT_FOUND
-            )
+        issue = get_issue_for_interaction(pk, request.user)
 
         vote, created = IssueVote.objects.get_or_create(
             issue=issue,
@@ -550,15 +580,18 @@ class IssueCommentListCreateView(generics.ListCreateAPIView):
         return [IsRegisteredUser()]
 
     def get_queryset(self):
+        issue = get_viewable_issue(self.kwargs['pk'], self.request.user)
+
         return IssueComment.objects.filter(
-            issue_id=self.kwargs['pk']
+            issue=issue,
+            is_removed=False,
         ).order_by('created_at')
 
     def perform_create(self, serializer):
-        try:
-            issue = Issue.objects.get(pk=self.kwargs['pk'])
-        except Issue.DoesNotExist:
-            raise NotFound("Issue not found.")
+        issue = get_issue_for_interaction(
+            self.kwargs['pk'],
+            self.request.user
+        )
 
         comment = serializer.save(
             issue=issue,
@@ -573,8 +606,62 @@ class IssueCommentDetailView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [IsRegisteredUser]
 
     def get_queryset(self):
+        # Authors cannot view, edit or delete a removed comment.
         return IssueComment.objects.filter(
-            user=self.request.user
+            user=self.request.user,
+            is_removed=False,
+        )
+
+
+class IssueCommentRemoveView(APIView):
+    permission_classes = [IsDistrictAdminOrSuperadmin]
+
+    def post(self, request, pk):
+        serializer = IssueCommentRemovalSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            try:
+                comment = IssueComment.objects.select_for_update(
+                    of=('self',)
+                ).select_related(
+                    'issue__ward__municipality',
+                    'user',
+                ).get(pk=pk)
+            except IssueComment.DoesNotExist:
+                raise NotFound("Comment not found.")
+
+            check_district_access(request.user, comment.issue)
+
+            if comment.is_removed:
+                raise ValidationError(
+                    {"detail": "This comment has already been removed."}
+                )
+
+            comment.is_removed = True
+            comment.removed_by = request.user
+            comment.removed_at = timezone.now()
+            comment.removal_reason = serializer.validated_data.get(
+                'reason',
+                ''
+            )
+            comment.save(update_fields=[
+                'is_removed',
+                'removed_by',
+                'removed_at',
+                'removal_reason',
+            ])
+
+            notify_comment_removed(comment, request.user)
+
+        return Response(
+            {
+                "id": comment.id,
+                "is_removed": True,
+                "removal_reason": comment.removal_reason,
+                "removed_at": comment.removed_at,
+            },
+            status=status.HTTP_200_OK
         )
 
 
@@ -583,10 +670,10 @@ class IssueFlagCreateView(generics.CreateAPIView):
     permission_classes = [IsRegisteredUser]
 
     def perform_create(self, serializer):
-        try:
-            issue = Issue.objects.get(pk=self.kwargs['pk'])
-        except Issue.DoesNotExist:
-            raise NotFound("Issue not found.")
+        issue = get_issue_for_interaction(
+            self.kwargs['pk'],
+            self.request.user
+        )
 
         if IssueFlag.objects.filter(
             issue=issue,
@@ -607,10 +694,10 @@ class IssueSubscriptionCreateView(generics.CreateAPIView):
     permission_classes = [IsRegisteredUser]
 
     def perform_create(self, serializer):
-        try:
-            issue = Issue.objects.get(pk=self.kwargs['pk'])
-        except Issue.DoesNotExist:
-            raise NotFound("Issue not found.")
+        issue = get_issue_for_interaction(
+            self.kwargs['pk'],
+            self.request.user
+        )
 
         if IssueSubscription.objects.filter(
             issue=issue,

@@ -7278,3 +7278,267 @@ class IssueFlagReasonMigrationTests(APITestCase):
         self.assertEqual(matching.details, "")
         self.assertEqual(free_text.reason, "Inappropriate")
         self.assertEqual(free_text.details, "Spam content")
+
+
+class IssueCommentModerationTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        staff_role = Role.objects.get(role_name="Municipality Staff")
+        admin_role = Role.objects.get(role_name="District Admin")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        self.district = District.objects.create(district_name="Test District")
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Test Municipality",
+        )
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+        self.other_district = District.objects.create(
+            district_name="Other District"
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username.title(),
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("commentreporter", registered_role)
+        self.commenter = create_user("commenter", registered_role)
+        self.resident = create_user("commentresident", registered_role)
+        self.staff = create_user(
+            "commentstaff",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.district_admin = create_user(
+            "commentadmin",
+            admin_role,
+            district=self.district,
+        )
+        self.other_district_admin = create_user(
+            "commentotheradmin",
+            admin_role,
+            district=self.other_district,
+        )
+        self.superadmin = create_user("commentsuper", superadmin_role)
+
+        self.issue = Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title="Pothole on Main Road",
+            description="There is a large pothole.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.comment = IssueComment.objects.create(
+            issue=self.issue,
+            user=self.commenter,
+            content="Offensive comment",
+        )
+        self.kept_comment = IssueComment.objects.create(
+            issue=self.issue,
+            user=self.resident,
+            content="Helpful comment",
+        )
+
+        self.comments_url = reverse(
+            "issue-comment-list-create",
+            args=[self.issue.id],
+        )
+
+    def remove(self, comment, data=None, user=None):
+        self.client.force_authenticate(user=user or self.district_admin)
+
+        return self.client.post(
+            reverse("issue-comment-remove", args=[comment.id]),
+            data or {},
+            format="json",
+        )
+
+    def hide_issue(self):
+        self.issue.is_hidden = True
+        self.issue.save(update_fields=["is_hidden"])
+
+    # Removing comments
+
+    def test_admin_can_remove_comment_with_reason(self):
+        response = self.remove(self.comment, {"reason": "Offensive language."})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["is_removed"])
+        self.assertEqual(response.data["removal_reason"], "Offensive language.")
+
+        self.comment.refresh_from_db()
+        self.assertTrue(self.comment.is_removed)
+        self.assertEqual(self.comment.removed_by, self.district_admin)
+        self.assertIsNotNone(self.comment.removed_at)
+        self.assertEqual(self.comment.content, "Offensive comment")
+
+    def test_removed_comment_is_hidden_from_public_thread(self):
+        self.remove(self.comment)
+
+        self.client.force_authenticate(user=None)
+        response = self.client.get(self.comments_url)
+
+        self.assertEqual(
+            [comment["id"] for comment in response.data["results"]],
+            [self.kept_comment.id],
+        )
+
+    def test_author_is_notified_with_reason(self):
+        self.remove(self.comment, {"reason": "Offensive language."})
+
+        notification = IssueNotification.objects.get(recipient=self.commenter)
+
+        self.assertIn("removed by a moderator", notification.message)
+        self.assertIn("Reason: Offensive language.", notification.message)
+
+    def test_long_removal_reason_fits_notification(self):
+        self.remove(self.comment, {"reason": "x" * 400})
+
+        notification = IssueNotification.objects.get(recipient=self.commenter)
+
+        self.assertLessEqual(len(notification.message), 255)
+        self.assertTrue(notification.message.endswith("..."))
+
+    def test_author_cannot_edit_or_delete_removed_comment(self):
+        self.remove(self.comment)
+
+        self.client.force_authenticate(user=self.commenter)
+        url = reverse("issue-comment-detail", args=[self.comment.id])
+
+        edit = self.client.patch(url, {"content": "Edited"}, format="json")
+        delete = self.client.delete(url)
+
+        self.assertEqual(edit.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(delete.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(IssueComment.objects.filter(pk=self.comment.pk).exists())
+
+    def test_comment_cannot_be_removed_twice(self):
+        self.remove(self.comment)
+
+        response = self.remove(self.comment)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_superadmin_can_remove_any_comment(self):
+        response = self.remove(self.comment, user=self.superadmin)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_district_admin_cannot_remove_comments_outside_district(self):
+        response = self.remove(self.comment, user=self.other_district_admin)
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.comment.refresh_from_db()
+        self.assertFalse(self.comment.is_removed)
+
+    def test_staff_and_residents_cannot_remove_comments(self):
+        for user in [self.staff, self.reporter]:
+            response = self.remove(self.comment, user=user)
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.comment.refresh_from_db()
+        self.assertFalse(self.comment.is_removed)
+
+    def test_removing_missing_comment_returns_404(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.post(
+            reverse("issue-comment-remove", args=[99999]),
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    # Hidden issues
+
+    def test_hidden_issue_comments_are_not_public(self):
+        self.hide_issue()
+
+        for user in [None, self.resident]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.comments_url)
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+        for user in [self.reporter, self.district_admin]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.comments_url)
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_hidden_issue_rejects_new_interactions(self):
+        self.hide_issue()
+        self.client.force_authenticate(user=self.resident)
+
+        requests = [
+            ("issue-vote", {}),
+            ("issue-comment-list-create", {"content": "Hello"}),
+            ("issue-flag", {"reason": "Fake"}),
+            ("issue-subscribe", {}),
+        ]
+
+        for url_name, data in requests:
+            response = self.client.post(
+                reverse(url_name, args=[self.issue.id]),
+                data,
+                format="json",
+            )
+
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_404_NOT_FOUND,
+                url_name,
+            )
+
+        self.assertFalse(IssueVote.objects.filter(issue=self.issue).exists())
+        self.assertFalse(IssueFlag.objects.filter(issue=self.issue).exists())
+        self.assertFalse(
+            IssueSubscription.objects.filter(issue=self.issue).exists()
+        )
+
+    def test_reporter_cannot_comment_on_own_hidden_issue(self):
+        self.hide_issue()
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            self.comments_url,
+            {"content": "Why was this hidden?"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("hidden", response.data["detail"])
+
+    def test_visible_issue_interactions_still_work(self):
+        self.client.force_authenticate(user=self.resident)
+
+        vote = self.client.post(reverse("issue-vote", args=[self.issue.id]))
+        comment = self.client.post(
+            self.comments_url,
+            {"content": "Same here."},
+            format="json",
+        )
+
+        self.assertEqual(vote.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(comment.status_code, status.HTTP_201_CREATED)
