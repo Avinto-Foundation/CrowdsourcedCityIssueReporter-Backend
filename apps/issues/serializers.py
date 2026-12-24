@@ -176,11 +176,32 @@ class IssueMapSerializer(serializers.ModelSerializer):
         return round(float(obj.longitude), PUBLIC_COORDINATE_DECIMALS)
 
 class IssueAssignmentSerializer(serializers.ModelSerializer):
+    LOCKED_STATUSES = ['Resolved', 'Closed']
+
     class Meta:
         model = Issue
         fields = ['assigned_to']
+        extra_kwargs = {
+            'assigned_to': {
+                'required': True,
+                'allow_null': False,
+            },
+        }
+
+    def validate(self, attrs):
+        if self.instance.status in self.LOCKED_STATUSES:
+            raise serializers.ValidationError(
+                f"{self.instance.status} issues cannot be reassigned."
+            )
+
+        return attrs
 
     def validate_assigned_to(self, value):
+        if not value.is_active:
+            raise serializers.ValidationError(
+                "Issues cannot be assigned to inactive accounts."
+            )
+
         if value.role.role_name != "Municipality Staff":
             raise serializers.ValidationError(
                 "Issues can only be assigned to Municipality Staff."

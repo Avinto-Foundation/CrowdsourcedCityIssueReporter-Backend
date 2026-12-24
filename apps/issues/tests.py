@@ -6344,3 +6344,144 @@ class IssueStatusHistoryViewTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class IssueAssignmentValidationTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        staff_role = Role.objects.get(role_name="Municipality Staff")
+        admin_role = Role.objects.get(role_name="District Admin")
+
+        self.district = District.objects.create(district_name="Test District")
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Test Municipality",
+        )
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username,
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("validationreporter", registered_role)
+        self.staff = create_user(
+            "validationstaff",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.second_staff = create_user(
+            "validationstaff2",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.district_admin = create_user(
+            "validationadmin",
+            admin_role,
+            district=self.district,
+        )
+
+        self.issue = Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title="Pothole on Main Road",
+            description="There is a large pothole.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.url = reverse("issue-assign", args=[self.issue.id])
+        self.client.force_authenticate(user=self.district_admin)
+
+    def assign(self, data):
+        return self.client.patch(self.url, data, format="json")
+
+    def assert_nothing_changed(self, expected_assignee=None,
+                               expected_status="Submitted"):
+        self.issue.refresh_from_db()
+        self.assertEqual(self.issue.assigned_to, expected_assignee)
+        self.assertEqual(self.issue.status, expected_status)
+        self.assertEqual(IssueAssignmentHistory.objects.count(), 0)
+
+    def test_null_assignee_returns_validation_error(self):
+        response = self.assign({"assigned_to": None})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("assigned_to", response.data)
+        self.assert_nothing_changed()
+
+    def test_missing_assignee_returns_validation_error(self):
+        response = self.assign({})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("assigned_to", response.data)
+        self.assert_nothing_changed()
+
+    def test_nonexistent_assignee_returns_validation_error(self):
+        response = self.assign({"assigned_to": 99999})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assert_nothing_changed()
+
+    def test_inactive_staff_cannot_be_assigned(self):
+        self.staff.is_active = False
+        self.staff.save(update_fields=["is_active"])
+
+        response = self.assign({"assigned_to": self.staff.id})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("inactive", str(response.data["assigned_to"]))
+        self.assert_nothing_changed()
+
+    def test_resolved_and_closed_issues_cannot_be_reassigned(self):
+        for issue_status in ["Resolved", "Closed"]:
+            self.issue.status = issue_status
+            self.issue.assigned_to = self.staff
+            self.issue.save(update_fields=["status", "assigned_to"])
+
+            response = self.assign({"assigned_to": self.second_staff.id})
+
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_400_BAD_REQUEST,
+            )
+            self.assertIn("cannot be reassigned", str(response.data))
+            self.assert_nothing_changed(
+                expected_assignee=self.staff,
+                expected_status=issue_status,
+            )
+
+        self.assertEqual(IssueNotification.objects.count(), 0)
+
+    def test_in_progress_issue_can_still_be_reassigned(self):
+        self.issue.status = "In Progress"
+        self.issue.assigned_to = self.staff
+        self.issue.save(update_fields=["status", "assigned_to"])
+
+        response = self.assign({"assigned_to": self.second_staff.id})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.issue.refresh_from_db()
+        self.assertEqual(self.issue.assigned_to, self.second_staff)
+        self.assertEqual(self.issue.status, "In Progress")

@@ -687,8 +687,7 @@ class IssueAssignmentView(APIView):
 
             serializer = IssueAssignmentSerializer(
                 issue,
-                data=request.data,
-                partial=True
+                data=request.data
             )
 
             previous_assignee_id = issue.assigned_to_id
