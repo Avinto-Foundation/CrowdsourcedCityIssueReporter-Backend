@@ -214,7 +214,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 | PATCH | `<id>/assign/` | District Admin (own district), Superadmin | Assign or reassign to active Municipality Staff of the issue's municipality (`assigned_to` required; not allowed once Resolved or Closed) |
 | GET | `<id>/priority-history/` | Public | Priority timeline, oldest first; responsible staff and admins also see who made each change and remarks. Hidden issues: reporter and responsible staff only |
 | PATCH | `<id>/priority/` | District Admin (own district), Superadmin | Change priority (`priority`, optional `remarks`); recorded in history and notified |
-| GET | `<id>/status-history/` | Public | Status timeline, oldest first; each entry has an `entry_type` (`Status Change` or `Reopen Rejected`); responsible staff and admins also see who made each change and remarks |
+| GET | `<id>/status-history/` | Public | Status timeline, oldest first; each entry has an `entry_type` (`Status Change` or `Reopen Rejected`); responsible staff and admins also see who made each change and remarks. Hidden issues: reporter and responsible staff only |
 | GET | `<id>/assignment-history/` | District Admin (own district), Superadmin, Municipality Staff (own municipality) | Every assignment and reassignment, oldest first |
 | PATCH | `<id>/status/` | Assigned Municipality Staff | Assigned → In Progress → Resolved |
 | PATCH | `<id>/admin-status/` | District Admin (own district), Superadmin | Submitted → Under Review, or Resolved → Closed once the 7-day reopening period has ended with no pending request |

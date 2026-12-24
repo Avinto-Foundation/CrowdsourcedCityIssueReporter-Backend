@@ -1452,17 +1452,19 @@ class IssueVisibilityView(APIView):
 
 
 class IssueStatusHistoryView(generics.ListAPIView):
+    """
+    Public status timeline, oldest first. Hidden issues are only visible
+    to the reporter and responsible staff.
+    """
     permission_classes = [AllowAny]
     pagination_class = None
 
     def get_issue(self):
         if not hasattr(self, '_issue'):
-            try:
-                self._issue = Issue.objects.select_related(
-                    'ward__municipality'
-                ).get(pk=self.kwargs['pk'])
-            except Issue.DoesNotExist:
-                raise NotFound("Issue not found.")
+            self._issue = get_viewable_issue(
+                self.kwargs['pk'],
+                self.request.user,
+            )
 
         return self._issue
 
