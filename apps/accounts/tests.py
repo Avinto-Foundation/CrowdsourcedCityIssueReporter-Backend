@@ -15,7 +15,10 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from django.core.exceptions import ImproperlyConfigured
+
 from apps.accounts.email_verification import generate_verification_token
+from config.env import cookie_samesite, env_bool, env_list
 from apps.accounts.models import Role, User
 from apps.geography.models import District, Municipality
 
@@ -1716,3 +1719,122 @@ class ApiDocumentationTests(APITestCase):
         finally:
             if os.path.exists(output_path):
                 os.remove(output_path)
+
+
+class EnvironmentSettingHelperTests(APITestCase):
+
+    def test_env_list_splits_and_trims_values(self):
+        self.assertEqual(
+            env_list(" api.example.com, ,www.example.com ", []),
+            ["api.example.com", "www.example.com"],
+        )
+
+    def test_env_list_uses_default_when_unset(self):
+        self.assertEqual(env_list(None, ["localhost"]), ["localhost"])
+
+    def test_env_bool_reads_true_and_false(self):
+        self.assertTrue(env_bool("True", False))
+        self.assertTrue(env_bool("1", False))
+        self.assertFalse(env_bool("false", True))
+        self.assertTrue(env_bool(None, True))
+
+    def test_env_bool_rejects_unknown_values(self):
+        with self.assertRaises(ImproperlyConfigured):
+            env_bool("maybe", False)
+
+    def test_cookie_samesite_defaults_to_lax(self):
+        self.assertEqual(cookie_samesite(None, False), "Lax")
+        self.assertEqual(cookie_samesite("strict", False), "Strict")
+
+    def test_cookie_samesite_none_requires_secure_cookies(self):
+        with self.assertRaises(ImproperlyConfigured):
+            cookie_samesite("None", False)
+
+        self.assertEqual(cookie_samesite("None", True), "None")
+
+    def test_cookie_samesite_rejects_unknown_values(self):
+        with self.assertRaises(ImproperlyConfigured):
+            cookie_samesite("Sometimes", True)
+
+
+class AuthCookieSettingsTests(APITestCase):
+
+    def setUp(self):
+        role = Role.objects.get(role_name='Registered User')
+
+        self.user = User.objects.create_user(
+            username='cookiesettings',
+            full_name='Cookie Settings',
+            email='cookiesettings@example.com',
+            password='StrongTestPass!2026',
+            role=role,
+            email_verified_at=timezone.now(),
+        )
+
+        csrf_response = self.client.get(reverse('csrf-token'))
+        self.csrf_token = csrf_response.data['csrfToken']
+
+    def login(self):
+        return self.client.post(
+            reverse('login'),
+            {
+                'login': 'cookiesettings',
+                'password': 'StrongTestPass!2026',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=self.csrf_token,
+        )
+
+    def test_development_defaults_keep_cookies_lax_and_not_secure(self):
+        response = self.login()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        for key in ['access_token', 'refresh_token']:
+            self.assertFalse(response.cookies[key]['secure'])
+            self.assertEqual(response.cookies[key]['samesite'], 'Lax')
+
+    @override_settings(AUTH_COOKIE_SECURE=True, AUTH_COOKIE_SAMESITE='None')
+    def test_login_cookies_follow_deployment_settings(self):
+        response = self.login()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        for key in ['access_token', 'refresh_token']:
+            self.assertTrue(response.cookies[key]['secure'])
+            self.assertEqual(response.cookies[key]['samesite'], 'None')
+            self.assertTrue(response.cookies[key]['httponly'])
+
+    @override_settings(AUTH_COOKIE_SECURE=True, AUTH_COOKIE_SAMESITE='Strict')
+    def test_refreshed_cookie_follows_deployment_settings(self):
+        self.client.cookies['refresh_token'] = str(
+            RefreshToken.for_user(self.user)
+        )
+
+        response = self.client.post(
+            reverse('refresh-token'),
+            {},
+            format='json',
+            HTTP_X_CSRFTOKEN=self.csrf_token,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.cookies['access_token']['secure'])
+        self.assertEqual(response.cookies['access_token']['samesite'], 'Strict')
+
+    @override_settings(AUTH_COOKIE_SECURE=True, AUTH_COOKIE_SAMESITE='Strict')
+    def test_logout_clears_cookies_with_matching_settings(self):
+        self.login()
+
+        response = self.client.post(
+            reverse('logout'),
+            {},
+            format='json',
+            HTTP_X_CSRFTOKEN=self.csrf_token,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        for key in ['access_token', 'refresh_token']:
+            self.assertEqual(response.cookies[key].value, '')
+            self.assertEqual(response.cookies[key]['samesite'], 'Strict')

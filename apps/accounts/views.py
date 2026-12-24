@@ -1,4 +1,5 @@
 
+from django.conf import settings
 from django.db import transaction
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -51,6 +52,11 @@ from apps.accounts.password_reset import (
     send_password_reset_email,
     log_out_all_sessions,
 )
+
+
+def delete_auth_cookies(response):
+    for key in ('access_token', 'refresh_token'):
+        response.delete_cookie(key, samesite=settings.AUTH_COOKIE_SAMESITE)
 
 
 # Shared API documentation response for endpoints that return a message.
@@ -325,8 +331,8 @@ def login(request):
             key='access_token',
             value=str(access),
             httponly=True,
-            secure=False,
-            samesite='Lax',
+            secure=settings.AUTH_COOKIE_SECURE,
+            samesite=settings.AUTH_COOKIE_SAMESITE,
             max_age=15 * 60,
         )
 
@@ -334,8 +340,8 @@ def login(request):
             key='refresh_token',
             value=str(refresh),
             httponly=True,
-            secure=False,
-            samesite='Lax',
+            secure=settings.AUTH_COOKIE_SECURE,
+            samesite=settings.AUTH_COOKIE_SAMESITE,
             max_age=7 * 24 * 60 * 60,
         )
 
@@ -415,8 +421,7 @@ def refresh_token(request):
             status=status.HTTP_403_FORBIDDEN,
         )
 
-        response.delete_cookie('access_token', samesite='Lax')
-        response.delete_cookie('refresh_token', samesite='Lax')
+        delete_auth_cookies(response)
 
         return response
 
@@ -440,8 +445,8 @@ def refresh_token(request):
         key='access_token',
         value=serializer.validated_data['access'],
         httponly=True,
-        secure=False,
-        samesite='Lax',
+        secure=settings.AUTH_COOKIE_SECURE,
+        samesite=settings.AUTH_COOKIE_SAMESITE,
         max_age=15 * 60,
     )
 
@@ -450,8 +455,8 @@ def refresh_token(request):
             key='refresh_token',
             value=serializer.validated_data['refresh'],
             httponly=True,
-            secure=False,
-            samesite='Lax',
+            secure=settings.AUTH_COOKIE_SECURE,
+            samesite=settings.AUTH_COOKIE_SAMESITE,
             max_age=7 * 24 * 60 * 60,
         )
 
@@ -486,8 +491,7 @@ def logout(request):
         status=status.HTTP_200_OK,
     )
 
-    response.delete_cookie('access_token', samesite='Lax')
-    response.delete_cookie('refresh_token', samesite='Lax')
+    delete_auth_cookies(response)
 
     return response
 

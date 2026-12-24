@@ -15,6 +15,8 @@ import os
 import sys
 from pathlib import Path
 
+from config.env import cookie_samesite, env_bool, env_list
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
@@ -27,7 +29,21 @@ load_dotenv(BASE_DIR / '.env')
 SECRET_KEY = os.getenv('SECRET_KEY')
 DEBUG = os.getenv('DEBUG', 'False').lower() == 'true'
 
-ALLOWED_HOSTS = []
+# Comma-separated host names, for example "api.example.com". Empty by
+# default, which Django allows only for local development with DEBUG on.
+ALLOWED_HOSTS = env_list(os.getenv('ALLOWED_HOSTS'), [])
+
+# Login cookies. Set AUTH_COOKIE_SECURE=True when the site is served over
+# HTTPS; use AUTH_COOKIE_SAMESITE=None only when the frontend is on a
+# different site, which also requires secure cookies.
+AUTH_COOKIE_SECURE = env_bool(os.getenv('AUTH_COOKIE_SECURE'), False)
+AUTH_COOKIE_SAMESITE = cookie_samesite(
+    os.getenv('AUTH_COOKIE_SAMESITE'),
+    AUTH_COOKIE_SECURE,
+)
+CSRF_COOKIE_SECURE = AUTH_COOKIE_SECURE
+CSRF_COOKIE_SAMESITE = AUTH_COOKIE_SAMESITE
+SESSION_COOKIE_SECURE = AUTH_COOKIE_SECURE
 
 
 # Application definition
@@ -160,16 +176,22 @@ ISSUE_LOCATION_BOUNDS = {
 PASSWORD_RESET_TIMEOUT = 60 * 60
 
 AUTH_USER_MODEL = 'accounts.User'
-CORS_ALLOWED_ORIGINS = [
+LOCAL_FRONTEND_ORIGINS = [
     'http://localhost:5173',
     'http://127.0.0.1:5173',
 ]
+
+# Comma-separated frontend origins, for example "https://app.example.com".
+CORS_ALLOWED_ORIGINS = env_list(
+    os.getenv('CORS_ALLOWED_ORIGINS'),
+    LOCAL_FRONTEND_ORIGINS,
+)
 CORS_ALLOW_CREDENTIALS = True
 
-CSRF_TRUSTED_ORIGINS = [
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
-]
+CSRF_TRUSTED_ORIGINS = env_list(
+    os.getenv('CSRF_TRUSTED_ORIGINS'),
+    CORS_ALLOWED_ORIGINS,
+)
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'apps.accounts.authentication.CookieJWTAuthentication',
