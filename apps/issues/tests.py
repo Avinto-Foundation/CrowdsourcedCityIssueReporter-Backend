@@ -8329,3 +8329,139 @@ class DashboardResolutionStatsTests(APITestCase):
         self.assertIsNone(resolution["average_resolution_hours"])
         self.assertEqual(resolution["longest_waiting"], [])
         self.assertEqual(resolution["by_category"], [])
+
+
+class ExpiredCookiePublicAccessTests(APITestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="cookieuser",
+            email="cookieuser@example.com",
+            password="TestPassword123!",
+            full_name="Cookie User",
+            role=Role.objects.get(role_name="Registered User"),
+            email_verified_at=timezone.now(),
+        )
+
+        district = District.objects.create(district_name="Test District")
+        municipality = Municipality.objects.create(
+            district=district,
+            municipality_name="Test Municipality",
+        )
+        ward = Ward.objects.create(municipality=municipality, ward_number=1)
+        category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        self.issue = Issue.objects.create(
+            user=self.user,
+            category=category,
+            ward=ward,
+            title="Pothole on Main Road",
+            description="There is a large pothole.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.public_urls = [
+            reverse("issue-list"),
+            reverse("issue-detail", args=[self.issue.id]),
+            reverse("issue-map"),
+            reverse("issue-heatmap"),
+            reverse("issue-comment-list-create", args=[self.issue.id]),
+            reverse("issue-status-history", args=[self.issue.id]),
+        ]
+
+    def set_access_cookie(self, token):
+        self.client.cookies["access_token"] = str(token)
+
+    def expired_token(self, user=None):
+        from rest_framework_simplejwt.tokens import AccessToken
+
+        token = AccessToken.for_user(user or self.user)
+        token.set_exp(from_time=timezone.now() - timedelta(hours=1))
+        return token
+
+    def valid_token(self, user=None):
+        from rest_framework_simplejwt.tokens import AccessToken
+
+        return AccessToken.for_user(user or self.user)
+
+    def test_expired_cookie_can_view_public_pages(self):
+        self.set_access_cookie(self.expired_token())
+
+        for url in self.public_urls:
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, status.HTTP_200_OK, url)
+
+    def test_malformed_cookie_can_view_public_pages(self):
+        self.set_access_cookie("not-a-real-token")
+
+        for url in self.public_urls:
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, status.HTTP_200_OK, url)
+
+    def test_expired_cookie_is_treated_as_guest(self):
+        IssueVote.objects.create(issue=self.issue, user=self.user)
+        self.set_access_cookie(self.expired_token())
+
+        response = self.client.get(
+            reverse("issue-detail", args=[self.issue.id])
+        )
+
+        self.assertIsNone(response.data["user_vote"])
+
+    def test_token_for_deleted_user_is_treated_as_guest(self):
+        other_user = User.objects.create_user(
+            username="deletedcookieuser",
+            email="deletedcookieuser@example.com",
+            password="TestPassword123!",
+            full_name="Deleted User",
+            role=Role.objects.get(role_name="Registered User"),
+            email_verified_at=timezone.now(),
+        )
+        token = self.valid_token(other_user)
+        other_user.delete()
+
+        self.set_access_cookie(token)
+        response = self.client.get(reverse("issue-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_expired_cookie_on_protected_endpoint_reports_invalid_token(self):
+        self.set_access_cookie(self.expired_token())
+
+        response = self.client.get(reverse("user-profile"))
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(
+            response.data["detail"],
+            "Invalid or expired access token.",
+        )
+        self.assertEqual(response.data["detail"].code, "token_not_valid")
+
+    def test_missing_cookie_on_protected_endpoint_reports_not_logged_in(self):
+        response = self.client.get(reverse("user-profile"))
+
+        self.assertIn(
+            response.status_code,
+            [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
+        )
+        self.assertNotEqual(
+            response.data["detail"],
+            "Invalid or expired access token.",
+        )
+
+    def test_valid_cookie_still_authenticates(self):
+        self.set_access_cookie(self.valid_token())
+
+        profile = self.client.get(reverse("user-profile"))
+        detail = self.client.get(reverse("issue-detail", args=[self.issue.id]))
+
+        self.assertEqual(profile.status_code, status.HTTP_200_OK)
+        self.assertEqual(profile.data["username"], "cookieuser")
+        self.assertIn("user_vote", detail.data)

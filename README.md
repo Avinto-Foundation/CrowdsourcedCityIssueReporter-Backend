@@ -117,6 +117,7 @@ The tests need a PostgreSQL user that is allowed to create a test database.
 ## Authentication Notes for the Frontend
 
 - Login sets `access_token` (15 minutes) and `refresh_token` (7 days) as HTTP-only cookies.
+- An expired or invalid access cookie is treated as a guest on public endpoints. Endpoints that require a login return 401 with code `token_not_valid`; call `refresh/` and retry.
 - Call `GET /api/auth/csrf/` first, then send the token in the `X-CSRFToken` header on every POST, PUT, PATCH and DELETE request.
 - Send requests with credentials included (`credentials: 'include'` / `withCredentials: true`).
 - CORS allows `http://localhost:5173` and `http://127.0.0.1:5173` (Vite default).
@@ -215,7 +216,6 @@ All routes are under `/api/`. "Public" means no login is needed.
 
 These are tracked in the project's backend requirements audit:
 
-- An expired access cookie returns 401 even on public endpoints instead of treating the visitor as a guest.
 - Cookies use `secure=False` and `ALLOWED_HOSTS` is empty. Both must be configured before deployment.
 
 ## Security
