@@ -212,17 +212,16 @@ class IssueDuplicateCheckView(APIView):
         })
 
 
-def apply_issue_filters(queryset, params):
+def apply_area_and_status_filters(queryset, params):
     """
-    Apply the shared issue list filters and sorting from query parameters.
+    Validate and apply the category, area and status filters shared by
+    the issue list, admin lists, map and heatmap.
     """
     category_id = params.get('category')
     district_id = params.get('district')
     municipality_id = params.get('municipality')
     ward_id = params.get('ward')
-    search_query = params.get('search')
     status_value = params.get('status')
-    sort_by = params.get('sort', 'newest')
 
     # Validate filter IDs
     filter_ids = {
@@ -249,7 +248,6 @@ def apply_issue_filters(queryset, params):
         if status_value not in allowed_statuses:
             raise ValidationError("Invalid issue status.")
 
-    # Apply filters
     if category_id:
         queryset = queryset.filter(category_id=category_id)
 
@@ -268,6 +266,18 @@ def apply_issue_filters(queryset, params):
 
     if status_value:
         queryset = queryset.filter(status=status_value)
+
+    return queryset
+
+
+def apply_issue_filters(queryset, params):
+    """
+    Apply the shared issue list filters and sorting from query parameters.
+    """
+    queryset = apply_area_and_status_filters(queryset, params)
+
+    search_query = params.get('search')
+    sort_by = params.get('sort', 'newest')
 
     if search_query:
         queryset = queryset.filter(
@@ -324,60 +334,7 @@ def apply_map_filters(queryset, params):
     """
     Apply the map and heatmap filters from query parameters.
     """
-    category_id = params.get('category')
-    district_id = params.get('district')
-    municipality_id = params.get('municipality')
-    ward_id = params.get('ward')
-    status_value = params.get('status')
-
-    # Validate filter IDs
-    filter_ids = {
-        'category': category_id,
-        'district': district_id,
-        'municipality': municipality_id,
-        'ward': ward_id,
-    }
-
-    for filter_name, filter_value in filter_ids.items():
-        if filter_value is not None:
-            if not filter_value.isdigit() or int(filter_value) <= 0:
-                raise ValidationError(
-                    f"Invalid {filter_name} ID."
-                )
-
-    # Validate issue status
-    if status_value is not None:
-        allowed_statuses = [
-            choice[0]
-            for choice in Issue._meta.get_field('status').choices
-        ]
-
-        if status_value not in allowed_statuses:
-            raise ValidationError("Invalid issue status.")
-
-    # Filter by category
-    if category_id:
-        queryset = queryset.filter(category_id=category_id)
-
-    # Filter by district
-    if district_id:
-        queryset = queryset.filter(
-            ward__municipality__district_id=district_id
-        )
-
-    # Filter by municipality
-    if municipality_id:
-        queryset = queryset.filter(
-            ward__municipality_id=municipality_id
-        )
-
-    # Filter by ward
-    if ward_id:
-        queryset = queryset.filter(ward_id=ward_id)
-
-    # Filter by status
-    if status_value:
-        queryset = queryset.filter(status=status_value)
+    queryset = apply_area_and_status_filters(queryset, params)
 
     # Filter by reporting date range (YYYY-MM-DD, inclusive)
     date_values = {}
@@ -624,7 +581,7 @@ class IssueUpdateDeleteView(generics.RetrieveUpdateDestroyAPIView):
     def get_object(self):
         issue = super().get_object()
 
-        if issue.status not in ['Submitted', 'Under Review']:
+        if issue.status not in Issue.PRE_ASSIGNMENT_STATUSES:
             raise PermissionDenied(
                 "Issues can only be edited or deleted "
                 "while Submitted or Under Review."
@@ -1014,7 +971,7 @@ class IssueAssignmentView(APIView):
 
                 notify_issue_assigned(issue, request.user)
 
-            if issue.status in ['Submitted', 'Under Review']:
+            if issue.status in Issue.PRE_ASSIGNMENT_STATUSES:
                 previous_status = issue.status
 
                 issue.status = 'Assigned'
@@ -1080,7 +1037,7 @@ class IssuePriorityUpdateView(APIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-            if issue.status in ['Resolved', 'Closed']:
+            if issue.status in Issue.RESOLVED_STATUSES:
                 return Response(
                     {
                         "detail": (
@@ -1142,9 +1099,6 @@ def is_responsible_for_issue(user, issue):
         return user.municipality_id == issue.ward.municipality_id
 
     return False
-
-
-OPEN_ISSUE_STATUSES = ['Submitted', 'Under Review', 'Assigned', 'In Progress']
 
 
 def get_admin_issue_queryset():
@@ -1216,7 +1170,7 @@ def apply_admin_issue_filters(queryset, params):
         # Open issues that have not been updated recently.
         cutoff = timezone.now() - timedelta(days=int(inactive_days))
         queryset = queryset.filter(
-            status__in=OPEN_ISSUE_STATUSES,
+            status__in=Issue.OPEN_STATUSES,
             updated_at__lt=cutoff,
         )
 
@@ -1779,7 +1733,9 @@ class IssueReopenRequestCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            deadline = resolution_history.created_at + timedelta(days=7)
+            deadline = resolution_history.created_at + timedelta(
+                days=REOPEN_WINDOW_DAYS
+            )
 
             if timezone.now() > deadline:
                 return Response(
@@ -1965,7 +1921,7 @@ class IssueFeedbackCreateView(generics.CreateAPIView):
                 }
             )
 
-        if issue.status not in ['Resolved', 'Closed']:
+        if issue.status not in Issue.RESOLVED_STATUSES:
             raise ValidationError(
                 {
                     "detail": (
@@ -1992,7 +1948,6 @@ class IssueFeedbackCreateView(generics.CreateAPIView):
         )
 
 
-RESOLVED_STATUSES = ['Resolved', 'Closed']
 LONGEST_WAITING_LIMIT = 5
 
 
@@ -2017,7 +1972,7 @@ def build_resolution_stats(issues):
     ).order_by('-created_at').values('created_at')[:1]
 
     timed_issues = issues.filter(
-        status__in=RESOLVED_STATUSES
+        status__in=Issue.RESOLVED_STATUSES
     ).annotate(
         resolved_at=models.Subquery(latest_resolution)
     ).exclude(
@@ -2029,7 +1984,7 @@ def build_resolution_stats(issues):
         )
     )
 
-    resolved_filter = Q(status__in=RESOLVED_STATUSES)
+    resolved_filter = Q(status__in=Issue.RESOLVED_STATUSES)
 
     totals = issues.aggregate(
         total=Count('id'),
@@ -2042,7 +1997,7 @@ def build_resolution_stats(issues):
         slowest=models.Max('resolution_time'),
     )
 
-    open_issues = issues.exclude(status__in=RESOLVED_STATUSES)
+    open_issues = issues.exclude(status__in=Issue.RESOLVED_STATUSES)
     now = timezone.now()
 
     def breakdown(id_field, name_fields):
@@ -2133,9 +2088,6 @@ class IssueDashboardView(APIView):
         responses=OpenApiTypes.OBJECT,
     )
     def get(self, request):
-        from datetime import date
-        from apps.issues.models import IssueFeedback
-
         user = request.user
         role_name = user.role.role_name if user.role else None
 
@@ -2323,7 +2275,7 @@ class IssueImageListCreateView(generics.ListCreateAPIView):
                     "Only the original reporter can upload reporter images."
                 )
 
-            if issue.status not in ['Submitted', 'Under Review']:
+            if issue.status not in Issue.PRE_ASSIGNMENT_STATUSES:
                 raise PermissionDenied(
                     "Reporter images can only be uploaded while the issue "
                     "is Submitted or Under Review."
@@ -2405,5 +2357,5 @@ class IssueImageDeleteView(generics.DestroyAPIView):
             uploaded_by=self.request.user,
             image_type='Reporter',
             issue__user=self.request.user,
-            issue__status__in=['Submitted', 'Under Review']
+            issue__status__in=Issue.PRE_ASSIGNMENT_STATUSES
         )

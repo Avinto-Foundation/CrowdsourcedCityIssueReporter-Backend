@@ -11,6 +11,8 @@ from rest_framework_simplejwt.token_blacklist.models import (
     OutstandingToken,
 )
 
+from apps.accounts.models import User
+
 
 def build_password_reset_url(user):
     """
@@ -64,8 +66,6 @@ def get_user_from_reset_link(uid, token):
 
     Returns None when the link is invalid, expired or already used.
     """
-    from apps.accounts.models import User
-
     try:
         user_id = force_str(urlsafe_base64_decode(uid))
     except (TypeError, ValueError, OverflowError, UnicodeDecodeError):

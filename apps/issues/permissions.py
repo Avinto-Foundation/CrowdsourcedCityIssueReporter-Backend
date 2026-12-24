@@ -39,6 +39,8 @@ class IsMunicipalityStaff(permissions.BasePermission):
             and request.user.role
             and request.user.role.role_name == "Municipality Staff"
         )
+
+
 class IsSuperadmin(permissions.BasePermission):
     message = "Only Superadmins can manage categories."
 
