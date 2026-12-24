@@ -226,6 +226,35 @@ class IssueStatusHistory(models.Model):
             f"to {self.new_status}"
         )
 
+class IssuePriorityHistory(models.Model):
+    issue = models.ForeignKey(
+        Issue,
+        on_delete=models.CASCADE,
+        related_name='priority_history'
+    )
+    previous_priority = models.CharField(
+        max_length=10,
+        choices=Issue.PRIORITY_CHOICES
+    )
+    new_priority = models.CharField(
+        max_length=10,
+        choices=Issue.PRIORITY_CHOICES
+    )
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='issue_priority_changes'
+    )
+    remarks = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return (
+            f"{self.issue}: {self.previous_priority} "
+            f"to {self.new_priority}"
+        )
+
+
 class IssueAssignmentHistory(models.Model):
     issue = models.ForeignKey(
         Issue,

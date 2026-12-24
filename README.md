@@ -193,6 +193,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 | PATCH | `notifications/read-all/` | Logged in | Mark all own notifications as read |
 | PATCH | `notifications/<id>/read/` | Logged in | Mark a notification as read |
 | PATCH | `<id>/assign/` | District Admin (own district), Superadmin | Assign or reassign to Municipality Staff |
+| PATCH | `<id>/priority/` | District Admin (own district), Superadmin | Change priority (`priority`, optional `remarks`); recorded in history and notified |
 | GET | `<id>/assignment-history/` | District Admin (own district), Superadmin, Municipality Staff (own municipality) | Every assignment and reassignment, oldest first |
 | PATCH | `<id>/status/` | Assigned Municipality Staff | Assigned → In Progress → Resolved |
 | POST | `<id>/reopen/` | Reporter | Request reopening within 7 days of resolution |
@@ -217,7 +218,7 @@ These are tracked in the project's backend requirements audit:
 
 ## Project Status (24 December 2026)
 
-- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, status history, assignment history, reopening, feedback, voting, comments, flags, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, dashboards.
-- **Not started:** priority changes, Closed workflow, public status history, flag moderation, heatmap data, API documentation.
+- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, priority changes, status history, assignment history, priority history, reopening, feedback, voting, comments, flags, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, dashboards.
+- **Not started:** Closed workflow, public status history, flag moderation, heatmap data, API documentation.
 
 See the project's requirements baseline document for the item-by-item status.

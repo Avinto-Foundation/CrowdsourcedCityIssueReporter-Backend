@@ -10,6 +10,7 @@ from .models import (
     IssueNotification,
     IssueStatusHistory,
     IssueAssignmentHistory,
+    IssuePriorityHistory,
     IssueReopenRequest,
     IssueFeedback,
 )
@@ -281,6 +282,25 @@ class IssueStatusHistorySerializer(serializers.ModelSerializer):
             'previous_status',
             'new_status',
             'changed_by',
+            'remarks',
+            'created_at',
+        ]
+        read_only_fields = fields
+
+
+class IssuePriorityUpdateSerializer(serializers.Serializer):
+    priority = serializers.ChoiceField(choices=Issue.PRIORITY_CHOICES)
+    remarks = serializers.CharField(required=False, allow_blank=True)
+
+
+class IssuePriorityHistorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IssuePriorityHistory
+        fields = [
+            'id',
+            'issue',
+            'previous_priority',
+            'new_priority',
             'remarks',
             'created_at',
         ]
