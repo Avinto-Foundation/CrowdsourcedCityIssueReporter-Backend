@@ -8057,3 +8057,275 @@ class IssueLocationValidationTests(APITestCase):
 
         self.assertEqual(inside.status_code, status.HTTP_201_CREATED)
         self.assertEqual(outside.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class DashboardResolutionStatsTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        staff_role = Role.objects.get(role_name="Municipality Staff")
+        admin_role = Role.objects.get(role_name="District Admin")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        self.district = District.objects.create(district_name="Test District")
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Alpha Municipality",
+        )
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+        self.second_municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Beta Municipality",
+        )
+        self.second_ward = Ward.objects.create(
+            municipality=self.second_municipality,
+            ward_number=1,
+        )
+
+        other_district = District.objects.create(district_name="Other District")
+        other_municipality = Municipality.objects.create(
+            district=other_district,
+            municipality_name="Other Municipality",
+        )
+        self.other_ward = Ward.objects.create(
+            municipality=other_municipality,
+            ward_number=1,
+        )
+
+        def create_category(name):
+            return Category.objects.create(
+                category_name_en=name,
+                category_name_ne=f"{name} NE",
+                description_en=name,
+                description_ne=name,
+                is_active=True,
+            )
+
+        self.road = create_category("Road Damage")
+        self.waste = create_category("Waste")
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username,
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("statsreporter", registered_role)
+        self.staff = create_user(
+            "statsstaff",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.district_admin = create_user(
+            "statsadmin",
+            admin_role,
+            district=self.district,
+        )
+        self.superadmin = create_user("statssuper", superadmin_role)
+
+        now = timezone.now()
+
+        # Resolved after 24 hours.
+        self.fast = self.create_issue(
+            "Fast fix",
+            created_at=now - timedelta(days=5),
+            resolved_after=timedelta(hours=24),
+        )
+        # Closed after 72 hours.
+        self.slow = self.create_issue(
+            "Slow fix",
+            created_at=now - timedelta(days=10),
+            resolved_after=timedelta(hours=72),
+            status="Closed",
+        )
+        # Open for 40 days.
+        self.oldest_open = self.create_issue(
+            "Oldest open",
+            created_at=now - timedelta(days=40),
+            status="In Progress",
+            priority="High",
+        )
+        # Open for 10 days, in the second municipality and category.
+        self.open_issue = self.create_issue(
+            "Open waste issue",
+            created_at=now - timedelta(days=10),
+            category=self.waste,
+            ward=self.second_ward,
+        )
+        # Another district, ignored by the District Admin.
+        self.create_issue(
+            "Other district",
+            created_at=now - timedelta(days=2),
+            ward=self.other_ward,
+            resolved_after=timedelta(hours=2),
+        )
+
+        self.url = reverse("issue-dashboard")
+
+    def create_issue(self, title, created_at, resolved_after=None,
+                     status="Resolved", category=None, ward=None,
+                     priority="Medium"):
+        if resolved_after is None and status == "Resolved":
+            status = "Submitted"
+
+        issue = Issue.objects.create(
+            user=self.reporter,
+            category=category or self.road,
+            ward=ward or self.ward,
+            title=title,
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+            status=status,
+            priority=priority,
+        )
+        Issue.objects.filter(pk=issue.pk).update(created_at=created_at)
+
+        if resolved_after is not None:
+            history = IssueStatusHistory.objects.create(
+                issue=issue,
+                previous_status="In Progress",
+                new_status="Resolved",
+                changed_by=self.staff,
+            )
+            IssueStatusHistory.objects.filter(pk=history.pk).update(
+                created_at=created_at + resolved_after
+            )
+
+        issue.refresh_from_db()
+        return issue
+
+    def get_resolution(self, user, params=None):
+        self.client.force_authenticate(user=user)
+        response = self.client.get(self.url, params or {})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return response.data["resolution"]
+
+    def test_district_admin_resolution_summary(self):
+        resolution = self.get_resolution(self.district_admin)
+
+        self.assertEqual(resolution["resolved_issues"], 2)
+        self.assertEqual(resolution["open_issues"], 2)
+        self.assertEqual(resolution["resolution_rate"], 50.0)
+        self.assertEqual(resolution["timed_resolutions"], 2)
+        self.assertEqual(resolution["average_resolution_hours"], 48.0)
+        self.assertEqual(resolution["fastest_resolution_hours"], 24.0)
+        self.assertEqual(resolution["slowest_resolution_hours"], 72.0)
+
+    def test_open_issue_ages(self):
+        resolution = self.get_resolution(self.district_admin)
+
+        self.assertEqual(resolution["open_over_7_days"], 2)
+        self.assertEqual(resolution["open_over_30_days"], 1)
+
+        longest = resolution["longest_waiting"]
+
+        self.assertEqual(
+            [issue["id"] for issue in longest],
+            [self.oldest_open.id, self.open_issue.id],
+        )
+        self.assertEqual(longest[0]["days_open"], 40)
+        self.assertEqual(longest[0]["priority"], "High")
+        self.assertEqual(longest[0]["status"], "In Progress")
+
+    def test_breakdown_by_category(self):
+        by_category = {
+            row["category__category_name_en"]: row
+            for row in self.get_resolution(self.district_admin)["by_category"]
+        }
+
+        road = by_category["Road Damage"]
+        waste = by_category["Waste"]
+
+        self.assertEqual(road["total_issues"], 3)
+        self.assertEqual(road["resolved_issues"], 2)
+        self.assertEqual(road["resolution_rate"], 66.7)
+        self.assertEqual(road["average_resolution_hours"], 48.0)
+        self.assertEqual(road["category__category_name_ne"], "Road Damage NE")
+        self.assertEqual(waste["resolved_issues"], 0)
+        self.assertEqual(waste["resolution_rate"], 0.0)
+        self.assertIsNone(waste["average_resolution_hours"])
+
+    def test_breakdown_by_municipality(self):
+        rows = self.get_resolution(self.district_admin)["by_municipality"]
+
+        self.assertEqual(
+            [row["ward__municipality__municipality_name"] for row in rows],
+            ["Alpha Municipality", "Beta Municipality"],
+        )
+        self.assertEqual(rows[0]["total_issues"], 3)
+        self.assertEqual(rows[1]["total_issues"], 1)
+
+    def test_staff_sees_only_own_municipality(self):
+        resolution = self.get_resolution(self.staff)
+
+        self.assertEqual(resolution["resolved_issues"], 2)
+        self.assertEqual(resolution["open_issues"], 1)
+        self.assertEqual(len(resolution["by_municipality"]), 1)
+
+    def test_superadmin_sees_all_issues(self):
+        resolution = self.get_resolution(self.superadmin)
+
+        self.assertEqual(resolution["resolved_issues"], 3)
+        self.assertEqual(resolution["timed_resolutions"], 3)
+        self.assertEqual(resolution["fastest_resolution_hours"], 2.0)
+
+    def test_latest_resolution_is_used_for_reopened_issues(self):
+        later = IssueStatusHistory.objects.create(
+            issue=self.fast,
+            previous_status="In Progress",
+            new_status="Resolved",
+            changed_by=self.staff,
+        )
+        IssueStatusHistory.objects.filter(pk=later.pk).update(
+            created_at=self.fast.created_at + timedelta(hours=48)
+        )
+
+        resolution = self.get_resolution(self.district_admin)
+
+        self.assertEqual(resolution["fastest_resolution_hours"], 48.0)
+        self.assertEqual(resolution["average_resolution_hours"], 60.0)
+
+    def test_resolved_issue_without_history_counts_towards_rate_only(self):
+        self.create_issue(
+            "Imported resolved issue",
+            created_at=timezone.now() - timedelta(days=3),
+            status="Closed",
+        )
+
+        resolution = self.get_resolution(self.district_admin)
+
+        self.assertEqual(resolution["resolved_issues"], 3)
+        self.assertEqual(resolution["timed_resolutions"], 2)
+        self.assertEqual(resolution["average_resolution_hours"], 48.0)
+
+    def test_period_filter_applies_to_resolution_stats(self):
+        start_date = (timezone.localdate() - timedelta(days=7)).isoformat()
+        end_date = timezone.localdate().isoformat()
+
+        resolution = self.get_resolution(
+            self.district_admin,
+            {"period": "custom", "start_date": start_date, "end_date": end_date},
+        )
+
+        self.assertEqual(resolution["resolved_issues"], 1)
+        self.assertEqual(resolution["open_issues"], 0)
+        self.assertEqual(resolution["average_resolution_hours"], 24.0)
+
+    def test_empty_dashboard_has_no_rates_or_times(self):
+        Issue.objects.all().delete()
+
+        resolution = self.get_resolution(self.superadmin)
+
+        self.assertIsNone(resolution["resolution_rate"])
+        self.assertIsNone(resolution["average_resolution_hours"])
+        self.assertEqual(resolution["longest_waiting"], [])
+        self.assertEqual(resolution["by_category"], [])
