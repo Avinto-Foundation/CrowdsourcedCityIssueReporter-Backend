@@ -25,7 +25,7 @@ The full requirements and their implementation status are kept in the project's 
 │   ├── geography/     # District → Municipality → Ward models, read API, seed_geography command
 │   └── issues/        # Issues, images, votes, comments, flags, subscriptions, notifications,
 │                      # assignment, status and assignment history, reopening, feedback, map, dashboard
-├── config/            # Django settings and root URLs
+├── config/            # Django settings (environment-driven deployment options) and root URLs
 ├── requirements/
 │   └── base.txt       # Dependency list used for setup
 ├── .env.example
@@ -70,6 +70,8 @@ Copy `.env.example` to `.env` and fill in your values:
 | `DEBUG` | `True` for local development |
 | `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | PostgreSQL connection |
 | `FRONTEND_URL` | Frontend address used in emailed links (default `http://localhost:5173`) |
+
+For deployment, see [Deployment Settings](#deployment-settings).
 
 ### 5. Configure PostgreSQL
 
@@ -224,11 +226,20 @@ All routes are under `/api/`. "Public" means no login is needed.
 | POST | `<id>/feedback/` | Reporter | Rate (1–5) and comment on a resolved issue |
 | GET | `dashboard/?period=all\|week\|month\|custom` | Staff and admins (scoped) | Dashboard statistics (`start_date`, `end_date` for `custom`); includes `resolution` (resolution rate, average/fastest/slowest resolution hours, open issue ages, longest waiting issues, by category and municipality) |
 
-## Known Issues
+## Deployment Settings
 
-These are tracked in the project's backend requirements audit:
+Leave these unset for local development; the defaults match the local setup. Set them in the server's environment (or `.env`) before deploying:
 
-- Cookies use `secure=False` and `ALLOWED_HOSTS` is empty. Both must be configured before deployment.
+| Variable | Purpose | Default |
+|---|---|---|
+| `DEBUG` | Must be `False` in production | `False` |
+| `ALLOWED_HOSTS` | Comma-separated host names the API is served from, e.g. `api.example.com` | empty (local only) |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated frontend origins, e.g. `https://app.example.com` | `http://localhost:5173`, `http://127.0.0.1:5173` |
+| `CSRF_TRUSTED_ORIGINS` | Comma-separated origins allowed to send CSRF-protected requests | same as `CORS_ALLOWED_ORIGINS` |
+| `AUTH_COOKIE_SECURE` | `True` to send login and CSRF cookies over HTTPS only | `False` |
+| `AUTH_COOKIE_SAMESITE` | `Lax`, `Strict` or `None`; use `None` only when the frontend is on a different site (requires `AUTH_COOKIE_SECURE=True`) | `Lax` |
+
+Run `python manage.py check --deploy` on the server. It still reports HTTPS redirect and HSTS, which depend on how the server handles HTTPS.
 
 ## Security
 
