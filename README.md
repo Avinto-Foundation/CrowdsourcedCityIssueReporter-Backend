@@ -19,7 +19,7 @@ The full requirements and their implementation status are kept in the project's 
 
 ```text
 ├── apps/
-│   ├── accounts/      # Users, roles, auth (JWT cookies, CSRF), profile, staff and user management, email verification
+│   ├── accounts/      # Users, roles, auth (JWT cookies, CSRF), profile, staff and user management, email verification, password reset
 │   ├── categories/    # Bilingual issue categories (Superadmin-managed)
 │   ├── geography/     # District → Municipality → Ward models, read API, seed_geography command
 │   └── issues/        # Issues, images, votes, comments, flags, subscriptions, notifications,
@@ -68,6 +68,7 @@ Copy `.env.example` to `.env` and fill in your values:
 | `SECRET_KEY` | Django secret key |
 | `DEBUG` | `True` for local development |
 | `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | PostgreSQL connection |
+| `FRONTEND_URL` | Frontend address used in emailed links (default `http://localhost:5173`) |
 
 ### 5. Configure PostgreSQL
 
@@ -121,6 +122,7 @@ The tests need a PostgreSQL user that is allowed to create a test database.
 - CORS allows `http://localhost:5173` and `http://127.0.0.1:5173` (Vite default).
 - Users with an unverified email are treated as guests. They can browse, but cannot log in or perform account actions.
 - Emails are printed to the console in development (`EMAIL_BACKEND` is the console backend).
+- Password reset emails link to `FRONTEND_URL/reset-password?uid=…&token=…`. The frontend page should send `uid` and `token` with the new password to `POST /api/auth/password-reset/confirm/`.
 
 ## API Endpoints
 
@@ -133,6 +135,8 @@ All routes are under `/api/`. "Public" means no login is needed.
 | POST | `register/` | Public | Register a resident account; sends a verification email |
 | GET | `verify-email/?token=…` | Public | Verify an email address |
 | POST | `resend-verification/` | Public | Resend the verification email |
+| POST | `password-reset/` | Public | Email a password reset link (valid for 1 hour, single use) |
+| POST | `password-reset/confirm/` | Public | Set a new password with `uid`, `token`, `new_password`, `confirm_new_password`; signs out all sessions |
 | POST | `login/` | Public | Log in with email or username; sets cookies |
 | GET | `csrf/` | Public | Get a CSRF token |
 | POST | `refresh/` | Cookie | Refresh the access token |
@@ -208,7 +212,7 @@ These are tracked in the project's backend requirements audit:
 
 ## Project Status (24 December 2026)
 
-- **Built:** accounts and role-based access, email verification, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, status history, reopening, feedback, voting, comments, flags, subscriptions, notification endpoints, dashboards.
-- **Not started:** password reset, priority changes, Closed workflow, assignment history, public status history, flag moderation, automatic notifications, heatmap data, API documentation.
+- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, status history, reopening, feedback, voting, comments, flags, subscriptions, notification endpoints, dashboards.
+- **Not started:** priority changes, Closed workflow, assignment history, public status history, flag moderation, automatic notifications, heatmap data, API documentation.
 
 See the project's requirements baseline document for the item-by-item status.

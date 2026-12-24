@@ -1,10 +1,14 @@
 import os
+import re
+from datetime import datetime, timedelta
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 from django.urls import reverse
 from django.utils import timezone
 from django.core import mail
 from django.core.management import call_command
+from django.test import override_settings
 
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -392,6 +396,246 @@ class SuperadminSetupTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['user']['role'], 'Superadmin')
+
+
+@override_settings(FRONTEND_URL='http://frontend.test')
+class PasswordResetTests(APITestCase):
+
+    def setUp(self):
+        role = Role.objects.get(role_name='Registered User')
+
+        self.user = User.objects.create_user(
+            username='resetuser01',
+            full_name='Reset User',
+            email='resetuser01@example.com',
+            password='OldStrongPass!2026',
+            role=role,
+            email_verified_at=timezone.now(),
+        )
+
+        csrf_response = self.client.get(reverse('csrf-token'))
+        self.csrf_token = csrf_response.data['csrfToken']
+
+    def request_reset_link(self, email='resetuser01@example.com'):
+        self.client.post(
+            reverse('password-reset'),
+            {'email': email},
+            format='json',
+        )
+
+        link = re.search(r'https?://\S+', mail.outbox[-1].body).group(0)
+        query = parse_qs(urlparse(link).query)
+
+        return link, query['uid'][0], query['token'][0]
+
+    def confirm_reset(self, uid, token, password='NewStrongPass!2026',
+                      confirm_password=None):
+        return self.client.post(
+            reverse('password-reset-confirm'),
+            {
+                'uid': uid,
+                'token': token,
+                'new_password': password,
+                'confirm_new_password': confirm_password or password,
+            },
+            format='json',
+        )
+
+    def login(self, password):
+        return self.client.post(
+            reverse('login'),
+            {
+                'login': 'resetuser01@example.com',
+                'password': password,
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=self.csrf_token,
+        )
+
+    def test_reset_request_sends_email_with_frontend_link(self):
+        response = self.client.post(
+            reverse('password-reset'),
+            {'email': 'RESETUSER01@example.com'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['resetuser01@example.com'])
+
+        link, uid, token = self.request_reset_link()
+
+        self.assertTrue(
+            link.startswith('http://frontend.test/reset-password?')
+        )
+        self.assertTrue(uid)
+        self.assertTrue(token)
+
+    def test_reset_request_gives_same_response_for_unknown_email(self):
+        known_response = self.client.post(
+            reverse('password-reset'),
+            {'email': 'resetuser01@example.com'},
+            format='json',
+        )
+
+        unknown_response = self.client.post(
+            reverse('password-reset'),
+            {'email': 'nobody@example.com'},
+            format='json',
+        )
+
+        self.assertEqual(unknown_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            unknown_response.data['message'],
+            known_response.data['message'],
+        )
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_reset_request_does_not_email_suspended_user(self):
+        self.user.is_active = False
+        self.user.save(update_fields=['is_active'])
+
+        response = self.client.post(
+            reverse('password-reset'),
+            {'email': 'resetuser01@example.com'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_reset_request_requires_valid_email(self):
+        response = self.client.post(
+            reverse('password-reset'),
+            {'email': 'not-an-email'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_user_can_reset_password_and_login(self):
+        link, uid, token = self.request_reset_link()
+
+        response = self.confirm_reset(uid, token)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('NewStrongPass!2026'))
+
+        self.assertEqual(
+            self.login('NewStrongPass!2026').status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.login('OldStrongPass!2026').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_reset_link_can_only_be_used_once(self):
+        link, uid, token = self.request_reset_link()
+
+        first_response = self.confirm_reset(uid, token)
+        second_response = self.confirm_reset(
+            uid,
+            token,
+            password='AnotherStrongPass!2026',
+        )
+
+        self.assertEqual(first_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            second_response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('NewStrongPass!2026'))
+
+    def test_reset_link_expires_after_one_hour(self):
+        link, uid, token = self.request_reset_link()
+
+        # Django's reset tokens are timed with naive local time.
+        later = datetime.now() + timedelta(hours=1, minutes=1)
+
+        with mock.patch(
+            'django.contrib.auth.tokens.PasswordResetTokenGenerator._now',
+            return_value=later,
+        ):
+            response = self.confirm_reset(uid, token)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('OldStrongPass!2026'))
+
+    def test_reset_rejects_invalid_token(self):
+        link, uid, token = self.request_reset_link()
+
+        response = self.confirm_reset(uid, 'invalid-token')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_reset_rejects_invalid_uid(self):
+        link, uid, token = self.request_reset_link()
+
+        for invalid_uid in ['not-base64!', 'OTk5OTk5', '']:
+            response = self.confirm_reset(invalid_uid, token)
+
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+    def test_reset_rejects_mismatched_passwords(self):
+        link, uid, token = self.request_reset_link()
+
+        response = self.confirm_reset(
+            uid,
+            token,
+            password='NewStrongPass!2026',
+            confirm_password='DifferentPass!2026',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('confirm_new_password', response.data)
+
+    def test_reset_rejects_weak_password(self):
+        link, uid, token = self.request_reset_link()
+
+        response = self.confirm_reset(uid, token, password='12345678')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('new_password', response.data)
+
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('OldStrongPass!2026'))
+
+    def test_reset_logs_out_existing_sessions(self):
+        old_refresh = RefreshToken.for_user(self.user)
+
+        link, uid, token = self.request_reset_link()
+        self.confirm_reset(uid, token)
+
+        self.client.cookies['refresh_token'] = str(old_refresh)
+
+        response = self.client.post(
+            reverse('refresh-token'),
+            {},
+            format='json',
+            HTTP_X_CSRFTOKEN=self.csrf_token,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_reset_marks_unverified_email_as_verified(self):
+        self.user.email_verified_at = None
+        self.user.save(update_fields=['email_verified_at'])
+
+        link, uid, token = self.request_reset_link()
+        self.confirm_reset(uid, token)
+
+        self.user.refresh_from_db()
+        self.assertIsNotNone(self.user.email_verified_at)
 
 
 class TokenLifecycleTests(APITestCase):

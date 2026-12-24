@@ -1,12 +1,14 @@
 
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 from rest_framework import serializers
 
 from apps.accounts.models import Role, User
 from apps.geography.models import District, Municipality
 from apps.accounts.email_verification import send_verification_email
+from apps.accounts.password_reset import get_user_from_reset_link
 
 
 # Handles user registration
@@ -377,3 +379,53 @@ class StaffAccountCreationSerializer(serializers.ModelSerializer):
 # Handles suspending and reactivating user accounts
 class UserAccountStatusSerializer(serializers.Serializer):
     is_active = serializers.BooleanField(required=True)
+
+
+# Handles requesting a password reset email
+class PasswordResetRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+
+# Handles choosing a new password from a password reset link
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+
+    new_password = serializers.CharField(
+        write_only=True,
+        trim_whitespace=False,
+    )
+
+    confirm_new_password = serializers.CharField(
+        write_only=True,
+        trim_whitespace=False,
+    )
+
+    def validate(self, attrs):
+        user = get_user_from_reset_link(
+            attrs['uid'],
+            attrs['token'],
+        )
+
+        if user is None:
+            raise serializers.ValidationError({
+                'detail': (
+                    'Invalid or expired password reset link. '
+                    'Please request a new one.'
+                )
+            })
+
+        if attrs['new_password'] != attrs['confirm_new_password']:
+            raise serializers.ValidationError({
+                'confirm_new_password': 'New passwords do not match.'
+            })
+
+        try:
+            validate_password(attrs['new_password'], user)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError({
+                'new_password': list(error.messages)
+            })
+
+        attrs['user'] = user
+        return attrs

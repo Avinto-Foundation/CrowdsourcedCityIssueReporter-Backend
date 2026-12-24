@@ -134,6 +134,12 @@ STATIC_URL = 'static/'
 
 EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 
+# Frontend address used in links sent by email (for example password reset).
+FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173').rstrip('/')
+
+# Password reset links expire after one hour.
+PASSWORD_RESET_TIMEOUT = 60 * 60
+
 AUTH_USER_MODEL = 'accounts.User'
 CORS_ALLOWED_ORIGINS = [
     'http://localhost:5173',
