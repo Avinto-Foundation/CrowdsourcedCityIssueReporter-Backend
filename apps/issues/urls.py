@@ -25,6 +25,7 @@ from .views import (
     IssueNotificationMarkAllAsReadView,
     IssueAssignmentView,
     IssueAssignmentHistoryView,
+    IssuePriorityHistoryView,
     IssueStatusHistoryView,
     AdminIssueListView,
     AdminIssueDetailView,
@@ -216,6 +217,12 @@ urlpatterns = [
         '<int:pk>/assignment-history/',
         IssueAssignmentHistoryView.as_view(),
         name='issue-assignment-history'
+    ),
+
+    path(
+        '<int:pk>/priority-history/',
+        IssuePriorityHistoryView.as_view(),
+        name='issue-priority-history'
     ),
 
     path(

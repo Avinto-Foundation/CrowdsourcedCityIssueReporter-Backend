@@ -410,6 +410,37 @@ class IssuePriorityHistorySerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class PublicIssuePriorityHistorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IssuePriorityHistory
+        fields = [
+            'id',
+            'previous_priority',
+            'new_priority',
+            'created_at',
+        ]
+        read_only_fields = fields
+
+
+class InternalIssuePriorityHistorySerializer(serializers.ModelSerializer):
+    changed_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = IssuePriorityHistory
+        fields = [
+            'id',
+            'previous_priority',
+            'new_priority',
+            'changed_by',
+            'remarks',
+            'created_at',
+        ]
+        read_only_fields = fields
+
+    def get_changed_by(self, obj) -> dict | None:
+        return get_user_summary(obj.changed_by)
+
+
 def get_user_summary(user):
     if user is None:
         return None

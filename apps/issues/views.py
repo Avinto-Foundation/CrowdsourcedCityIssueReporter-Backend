@@ -62,6 +62,8 @@ from .serializers import (
     IssueCommentRemovalSerializer,
     IssuePriorityUpdateSerializer,
     IssuePriorityHistorySerializer,
+    PublicIssuePriorityHistorySerializer,
+    InternalIssuePriorityHistorySerializer,
     IssueReopenRequestSerializer,
     IssueFeedbackSerializer,
 )
@@ -1477,6 +1479,39 @@ class IssueStatusHistoryView(generics.ListAPIView):
 
     def get_queryset(self):
         return IssueStatusHistory.objects.filter(
+            issue=self.get_issue()
+        ).select_related('changed_by__role').order_by('created_at', 'id')
+
+
+class IssuePriorityHistoryView(generics.ListAPIView):
+    """
+    Public priority timeline, oldest first. Responsible staff and admins
+    also see who made each change and the remarks. Hidden issues are only
+    visible to the reporter and responsible staff.
+    """
+    permission_classes = [AllowAny]
+    pagination_class = None
+
+    def get_issue(self):
+        if not hasattr(self, '_issue'):
+            self._issue = get_viewable_issue(
+                self.kwargs['pk'],
+                self.request.user,
+            )
+
+        return self._issue
+
+    def get_serializer_class(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return PublicIssuePriorityHistorySerializer
+
+        if is_responsible_for_issue(self.request.user, self.get_issue()):
+            return InternalIssuePriorityHistorySerializer
+
+        return PublicIssuePriorityHistorySerializer
+
+    def get_queryset(self):
+        return IssuePriorityHistory.objects.filter(
             issue=self.get_issue()
         ).select_related('changed_by__role').order_by('created_at', 'id')
 
