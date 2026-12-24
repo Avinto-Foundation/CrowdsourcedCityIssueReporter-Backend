@@ -6,6 +6,7 @@ from rest_framework import serializers
 
 from apps.accounts.models import Role, User
 from apps.geography.models import District, Municipality
+from apps.accounts.email_verification import send_verification_email
 
 
 # Handles user registration
@@ -140,6 +141,26 @@ class UserProfileSerializer(serializers.ModelSerializer):
             )
 
         return value
+
+    def update(self, instance, validated_data):
+        new_email = validated_data.get('email', instance.email)
+
+        email_changed = (
+            new_email.lower() != instance.email.lower()
+        )
+
+        if email_changed:
+            instance.email_verified_at = None
+
+        user = super().update(instance, validated_data)
+
+        if email_changed:
+            send_verification_email(
+                user,
+                self.context['request'],
+            )
+
+        return user
 
 
 # Handles changing the user's password

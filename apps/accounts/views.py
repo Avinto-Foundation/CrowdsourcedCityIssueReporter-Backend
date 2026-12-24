@@ -30,7 +30,16 @@ from apps.accounts.serializers import (
     StaffAccountCreationSerializer,
     UserAccountStatusSerializer,
 )
+from apps.accounts.email_verification import (
+    send_verification_email,
+    verify_email_token,
+    mark_email_verified,
+)
 
+
+# --------------------------------------------------
+# REGISTRATION
+# --------------------------------------------------
 
 @api_view(['POST'])
 @authentication_classes([])
@@ -41,9 +50,15 @@ def register(request):
     if serializer.is_valid():
         user = serializer.save()
 
+        send_verification_email(user, request)
+
         return Response(
             {
-                'message': 'Account created successfully.',
+                'message': (
+                    'Account created successfully. '
+                    'Please check your email to verify your account.'
+                ),
+                'email_verification_required': True,
                 'user': {
                     'id': user.id,
                     'username': user.username,
@@ -51,6 +66,7 @@ def register(request):
                     'email': user.email,
                     'phone_number': user.phone_number,
                     'role': user.role.role_name,
+                    'email_verified': False,
                 },
             },
             status=status.HTTP_201_CREATED,
@@ -61,6 +77,90 @@ def register(request):
         status=status.HTTP_400_BAD_REQUEST,
     )
 
+
+# --------------------------------------------------
+# EMAIL VERIFICATION
+# --------------------------------------------------
+
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def verify_email(request):
+    token = request.query_params.get('token')
+
+    if not token:
+        return Response(
+            {'detail': 'Verification token is required.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    user = verify_email_token(token)
+
+    if user is None:
+        return Response(
+            {
+                'detail': (
+                    'Invalid or expired verification link. '
+                    'Please request a new verification email.'
+                ),
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if user.email_verified_at is not None:
+        return Response(
+            {'message': 'Your email address is already verified.'},
+            status=status.HTTP_200_OK,
+        )
+
+    mark_email_verified(user)
+
+    return Response(
+        {'message': 'Your email address has been verified successfully.'},
+        status=status.HTTP_200_OK,
+    )
+
+
+# --------------------------------------------------
+# RESEND VERIFICATION EMAIL
+# --------------------------------------------------
+
+@api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def resend_verification_email(request):
+    email = request.data.get('email')
+
+    if not email:
+        return Response(
+            {'email': ['Email address is required.']},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    user = User.objects.filter(
+        email__iexact=email.strip(),
+        is_active=True,
+    ).first()
+
+    # Use a generic response to avoid revealing whether
+    # an email address belongs to an account.
+    if user and user.email_verified_at is None:
+        send_verification_email(user, request)
+
+    return Response(
+        {
+            'message': (
+                'If an active, unverified account exists for that '
+                'email address, a verification email has been sent.'
+            ),
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
+# --------------------------------------------------
+# LOGIN
+# --------------------------------------------------
 
 @api_view(['POST'])
 @authentication_classes([])
@@ -76,6 +176,18 @@ def login(request):
     if serializer.is_valid():
         user = serializer.validated_data['user']
 
+        if user.email_verified_at is None:
+            return Response(
+                {
+                    'detail': (
+                        'Please verify your email address '
+                        'before logging in.'
+                    ),
+                    'email_verification_required': True,
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         refresh = RefreshToken.for_user(user)
         access = refresh.access_token
 
@@ -88,6 +200,7 @@ def login(request):
                     'full_name': user.full_name,
                     'email': user.email,
                     'role': user.role.role_name,
+                    'email_verified': True,
                 },
             },
             status=status.HTTP_200_OK,
@@ -119,6 +232,10 @@ def login(request):
     )
 
 
+# --------------------------------------------------
+# CSRF TOKEN
+# --------------------------------------------------
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 @ensure_csrf_cookie
@@ -126,6 +243,11 @@ def csrf_token(request):
     return Response({
         'csrfToken': get_token(request),
     })
+
+
+# --------------------------------------------------
+# REFRESH ACCESS TOKEN
+# --------------------------------------------------
 
 
 @api_view(['POST'])
@@ -142,6 +264,39 @@ def refresh_token(request):
             status=status.HTTP_401_UNAUTHORIZED,
         )
 
+    # Check the refresh token and account before rotating tokens.
+    try:
+        refresh_object = RefreshToken(refresh)
+        user_id = refresh_object.get('user_id')
+
+        user = User.objects.filter(
+            pk=user_id,
+            is_active=True,
+        ).first()
+
+    except TokenError:
+        return Response(
+            {'detail': 'Invalid or expired refresh token.'},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+
+    if user is None or user.email_verified_at is None:
+        response = Response(
+            {
+                'detail': (
+                    'Email verification is required '
+                    'before refreshing your session.'
+                ),
+            },
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+        response.delete_cookie('access_token', samesite='Lax')
+        response.delete_cookie('refresh_token', samesite='Lax')
+
+        return response
+
+    # Only verified, active users can refresh their tokens.
     serializer = TokenRefreshSerializer(
         data={'refresh': refresh},
     )
@@ -178,6 +333,11 @@ def refresh_token(request):
 
     return response
 
+
+
+# --------------------------------------------------
+# LOGOUT
+# --------------------------------------------------
 
 @api_view(['POST'])
 @authentication_classes([])
@@ -319,15 +479,22 @@ class StaffAccountCreationView(generics.CreateAPIView):
 
         user = serializer.save()
 
+        send_verification_email(user, request)
+
         return Response(
             {
-                'message': 'Staff account created successfully.',
+                'message': (
+                    'Staff account created successfully. '
+                    'A verification email has been sent to the staff member.'
+                ),
+                'email_verification_required': True,
                 'user': {
                     'id': user.id,
                     'username': user.username,
                     'full_name': user.full_name,
                     'email': user.email,
                     'role': user.role.role_name,
+                    'email_verified': False,
                     'district': (
                         user.district.district_name
                         if user.district else None
