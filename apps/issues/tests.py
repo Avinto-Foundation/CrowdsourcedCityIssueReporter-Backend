@@ -9162,3 +9162,205 @@ class HiddenIssuePhotoTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class MostAffectedAreasTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        admin_role = Role.objects.get(role_name="District Admin")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        self.district = District.objects.create(district_name="Area District")
+        self.alpha = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Alpha Municipality",
+        )
+        self.beta = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Beta Municipality",
+        )
+        self.alpha_ward_1 = Ward.objects.create(
+            municipality=self.alpha,
+            ward_number=1,
+        )
+        self.alpha_ward_2 = Ward.objects.create(
+            municipality=self.alpha,
+            ward_number=2,
+        )
+        self.beta_ward_1 = Ward.objects.create(
+            municipality=self.beta,
+            ward_number=1,
+        )
+
+        other_district = District.objects.create(
+            district_name="Other Area District"
+        )
+        self.other_municipality = Municipality.objects.create(
+            district=other_district,
+            municipality_name="Other Municipality",
+        )
+        self.other_ward = Ward.objects.create(
+            municipality=self.other_municipality,
+            ward_number=1,
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Drainage",
+            category_name_ne="ढल",
+            description_en="Drainage problems",
+            description_ne="ढल समस्या",
+            is_active=True,
+        )
+
+        self.reporter = User.objects.create_user(
+            username="areareporter",
+            email="areareporter@example.com",
+            password="TestPassword123!",
+            full_name="Area Reporter",
+            role=registered_role,
+        )
+        self.district_admin = User.objects.create_user(
+            username="areaadmin",
+            email="areaadmin@example.com",
+            password="TestPassword123!",
+            full_name="Area Admin",
+            role=admin_role,
+            district=self.district,
+        )
+        self.superadmin = User.objects.create_user(
+            username="areasuper",
+            email="areasuper@example.com",
+            password="TestPassword123!",
+            full_name="Area Super",
+            role=superadmin_role,
+        )
+
+        # Alpha ward 2: 3 issues (1 open). Beta ward 1: 2 issues (2 open).
+        # Alpha ward 1: 2 issues (0 open). Other district: 4 issues.
+        self.create_issues(self.alpha_ward_2, ["Submitted", "Resolved", "Closed"])
+        self.create_issues(self.beta_ward_1, ["Assigned", "In Progress"])
+        self.create_issues(self.alpha_ward_1, ["Resolved", "Closed"])
+        self.create_issues(self.other_ward, ["Submitted"] * 4)
+
+        self.url = reverse("issue-dashboard")
+
+    def create_issues(self, ward, statuses):
+        for index, issue_status in enumerate(statuses):
+            Issue.objects.create(
+                user=self.reporter,
+                category=self.category,
+                ward=ward,
+                title=f"Issue {index}",
+                description="Test description",
+                latitude=27.7172,
+                longitude=85.3240,
+                status=issue_status,
+            )
+
+    def get_areas(self, user, params=None):
+        self.client.force_authenticate(user=user)
+        response = self.client.get(self.url, params or {})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        return response.data["most_affected_areas"]
+
+    def test_wards_are_ranked_by_total_then_open_issues(self):
+        areas = self.get_areas(self.district_admin)
+
+        self.assertEqual(
+            [
+                (ward["municipality_name"], ward["ward_number"],
+                 ward["total_issues"], ward["open_issues"])
+                for ward in areas["wards"]
+            ],
+            [
+                ("Alpha Municipality", 2, 3, 1),
+                ("Beta Municipality", 1, 2, 2),
+                ("Alpha Municipality", 1, 2, 0),
+            ],
+        )
+
+    def test_ward_entries_include_ids_and_district(self):
+        ward = self.get_areas(self.district_admin)["wards"][0]
+
+        self.assertEqual(ward["ward_id"], self.alpha_ward_2.id)
+        self.assertEqual(ward["district_name"], "Area District")
+
+    def test_municipalities_are_ranked_by_total_issues(self):
+        areas = self.get_areas(self.district_admin)
+
+        self.assertEqual(
+            [
+                (item["municipality_id"], item["total_issues"],
+                 item["open_issues"])
+                for item in areas["municipalities"]
+            ],
+            [(self.alpha.id, 5, 1), (self.beta.id, 2, 2)],
+        )
+
+    def test_superadmin_ranking_covers_every_district(self):
+        areas = self.get_areas(self.superadmin)
+
+        self.assertEqual(areas["wards"][0]["ward_id"], self.other_ward.id)
+        self.assertEqual(
+            [
+                (item["municipality_id"], item["total_issues"])
+                for item in areas["municipalities"]
+            ],
+            [
+                (self.alpha.id, 5),
+                (self.other_municipality.id, 4),
+                (self.beta.id, 2),
+            ],
+        )
+
+    def test_ranking_is_limited_to_five_areas(self):
+        for number in range(3, 7):
+            ward = Ward.objects.create(
+                municipality=self.alpha,
+                ward_number=number,
+            )
+            self.create_issues(ward, ["Submitted"])
+
+        areas = self.get_areas(self.district_admin)
+
+        self.assertEqual(len(areas["wards"]), 5)
+
+    def test_ranking_follows_the_date_filter(self):
+        Issue.objects.filter(ward=self.alpha_ward_2).update(
+            created_at=timezone.now() - timedelta(days=400)
+        )
+
+        areas = self.get_areas(
+            self.district_admin,
+            {
+                "period": "custom",
+                "start_date": (timezone.localdate() - timedelta(days=30)).isoformat(),
+                "end_date": timezone.localdate().isoformat(),
+            },
+        )
+
+        self.assertNotIn(
+            self.alpha_ward_2.id,
+            [ward["ward_id"] for ward in areas["wards"]],
+        )
+        self.assertEqual(areas["wards"][0]["ward_id"], self.beta_ward_1.id)
+
+    def test_existing_ward_counts_are_unchanged(self):
+        self.client.force_authenticate(user=self.district_admin)
+        response = self.client.get(self.url)
+
+        self.assertEqual(
+            [
+                (row["ward__municipality__municipality_name"],
+                 row["ward__ward_number"])
+                for row in response.data["ward_counts"]
+            ],
+            [
+                ("Alpha Municipality", 1),
+                ("Alpha Municipality", 2),
+                ("Beta Municipality", 1),
+            ],
+        )

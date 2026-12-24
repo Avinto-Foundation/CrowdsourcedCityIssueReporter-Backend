@@ -224,7 +224,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 | GET | `reopen-requests/` | District Admin (own district), Superadmin | List reopening requests for review, newest first; filter with `status` (Pending, Approved, Rejected) |
 | PATCH | `reopen-requests/<id>/review/` | District Admin (own district), Superadmin | Approve or reject a reopening request. Approval returns the issue to Under Review; both decisions are recorded in the status history (a rejection as a `Reopen Rejected` entry that leaves the issue Resolved) |
 | POST | `<id>/feedback/` | Reporter | Rate (1–5) and comment on a resolved issue |
-| GET | `dashboard/?period=all\|week\|month\|custom` | Staff and admins (scoped) | Dashboard statistics (`start_date`, `end_date` for `custom`); includes `resolution` (resolution rate, average/fastest/slowest resolution hours, open issue ages, longest waiting issues, by category and municipality) |
+| GET | `dashboard/?period=all\|week\|month\|custom` | Staff and admins (scoped) | Dashboard statistics (`start_date`, `end_date` for `custom`); includes `most_affected_areas` (top 5 wards and municipalities ranked by total issues, then open issues) and `resolution` (resolution rate, average/fastest/slowest resolution hours, open issue ages, longest waiting issues, by category and municipality) |
 
 ## Deployment Settings
 
