@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
+from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.urls import reverse
@@ -7911,3 +7912,148 @@ class IssueHeatmapTests(APITestCase):
         self.assertEqual(response.data["points"], [])
         self.assertEqual(response.data["total_issues"], 0)
         self.assertEqual(response.data["max_count"], 0)
+
+
+class IssueLocationValidationTests(APITestCase):
+
+    def setUp(self):
+        self.reporter = User.objects.create_user(
+            username="locationreporter",
+            email="locationreporter@example.com",
+            password="TestPassword123!",
+            full_name="Location Reporter",
+            role=Role.objects.get(role_name="Registered User"),
+        )
+
+        district = District.objects.create(district_name="Test District")
+        municipality = Municipality.objects.create(
+            district=district,
+            municipality_name="Test Municipality",
+        )
+        self.ward = Ward.objects.create(municipality=municipality, ward_number=1)
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        self.client.force_authenticate(user=self.reporter)
+
+    def create(self, latitude, longitude):
+        return self.client.post(
+            reverse("issue-create"),
+            {
+                "category": self.category.id,
+                "ward": self.ward.id,
+                "title": "Location test",
+                "description": "Testing the location check.",
+                "latitude": latitude,
+                "longitude": longitude,
+            },
+            format="json",
+        )
+
+    def create_existing_issue(self):
+        return Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title="Existing issue",
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+    def test_locations_across_the_valley_are_accepted(self):
+        valley_locations = {
+            "Kathmandu": (27.7172, 85.3240),
+            "Patan, Lalitpur": (27.6727, 85.3250),
+            "Bhaktapur": (27.6722, 85.4280),
+            "Kirtipur": (27.6780, 85.2770),
+            "Budhanilkantha": (27.7766, 85.3620),
+            "Southern Lalitpur": (27.4300, 85.3600),
+        }
+
+        for name, (latitude, longitude) in valley_locations.items():
+            response = self.create(latitude, longitude)
+
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_201_CREATED,
+                name,
+            )
+
+    def test_locations_outside_the_valley_are_rejected(self):
+        outside_locations = {
+            "Pokhara": (28.2096, 83.9856),
+            "Hetauda": (27.4280, 85.0322),
+            "Nuwakot": (27.9200, 85.1600),
+            "Far east": (27.7000, 85.7000),
+        }
+
+        for name, (latitude, longitude) in outside_locations.items():
+            response = self.create(latitude, longitude)
+
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_400_BAD_REQUEST,
+                name,
+            )
+            self.assertIn("Kathmandu Valley", str(response.data["location"]))
+
+        self.assertFalse(Issue.objects.exists())
+
+    def test_boundary_values_are_accepted(self):
+        response = self.create(27.35, 85.15)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_editing_location_outside_the_valley_is_rejected(self):
+        issue = self.create_existing_issue()
+
+        response = self.client.patch(
+            reverse("issue-edit-delete", args=[issue.id]),
+            {"latitude": 28.2096, "longitude": 83.9856},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        issue.refresh_from_db()
+        self.assertEqual(float(issue.latitude), 27.7172)
+
+    def test_editing_one_coordinate_is_checked_with_the_existing_one(self):
+        issue = self.create_existing_issue()
+        url = reverse("issue-edit-delete", args=[issue.id])
+
+        outside = self.client.patch(url, {"longitude": 83.9856}, format="json")
+        inside = self.client.patch(url, {"latitude": 27.6727}, format="json")
+
+        self.assertEqual(outside.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(inside.status_code, status.HTTP_200_OK)
+
+    def test_editing_other_fields_does_not_require_location(self):
+        issue = self.create_existing_issue()
+
+        response = self.client.patch(
+            reverse("issue-edit-delete", args=[issue.id]),
+            {"title": "Updated title"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    @override_settings(ISSUE_LOCATION_BOUNDS={
+        "min_latitude": 27.70,
+        "max_latitude": 27.75,
+        "min_longitude": 85.30,
+        "max_longitude": 85.35,
+    })
+    def test_bounds_can_be_configured_in_settings(self):
+        inside = self.create(27.7172, 85.3240)
+        outside = self.create(27.6722, 85.4280)
+
+        self.assertEqual(inside.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(outside.status_code, status.HTTP_400_BAD_REQUEST)

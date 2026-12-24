@@ -145,6 +145,16 @@ EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 # Frontend address used in links sent by email (for example password reset).
 FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173').rstrip('/')
 
+# Approximate bounding box around the Kathmandu Valley districts
+# (Kathmandu, Lalitpur and Bhaktapur). New and edited issue locations
+# must fall inside it.
+ISSUE_LOCATION_BOUNDS = {
+    'min_latitude': 27.35,
+    'max_latitude': 27.85,
+    'min_longitude': 85.15,
+    'max_longitude': 85.58,
+}
+
 # Password reset links expire after one hour.
 PASSWORD_RESET_TIMEOUT = 60 * 60
 

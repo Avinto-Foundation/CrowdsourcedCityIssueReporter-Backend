@@ -1,4 +1,5 @@
 
+from django.conf import settings
 from rest_framework import serializers
 from apps.geography.serializers import WardSerializer
 from .models import (
@@ -26,6 +27,16 @@ ALLOWED_IMAGE_CONTENT_TYPES = [
     'image/png',
     'image/webp',
 ]
+
+
+def is_within_service_area(latitude, longitude):
+    bounds = settings.ISSUE_LOCATION_BOUNDS
+
+    return (
+        bounds['min_latitude'] <= float(latitude) <= bounds['max_latitude']
+        and bounds['min_longitude'] <= float(longitude)
+        <= bounds['max_longitude']
+    )
 
 
 def get_vote_counts(issue):
@@ -109,6 +120,30 @@ class IssueSerializer(VoteCountsMixin, serializers.ModelSerializer):
                 "This category is currently inactive."
             )
         return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+
+        # A partial update may change only one coordinate.
+        latitude = attrs.get(
+            'latitude',
+            getattr(self.instance, 'latitude', None)
+        )
+        longitude = attrs.get(
+            'longitude',
+            getattr(self.instance, 'longitude', None)
+        )
+
+        if latitude is not None and longitude is not None:
+            if not is_within_service_area(latitude, longitude):
+                raise serializers.ValidationError({
+                    'location': (
+                        "The issue location must be within the Kathmandu "
+                        "Valley (Kathmandu, Lalitpur or Bhaktapur)."
+                    )
+                })
+
+        return attrs
 
 
 class PublicIssueSerializer(VoteCountsMixin, serializers.ModelSerializer):
