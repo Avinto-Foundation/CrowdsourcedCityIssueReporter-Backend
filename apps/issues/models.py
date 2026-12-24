@@ -2,7 +2,6 @@
 from django.conf import settings
 from django.core.validators import MinValueValidator, MaxValueValidator
 from django.db import models
-from rest_framework.parsers import MultiPartParser, FormParser
 from apps.categories.models import Category
 from apps.geography.models import Ward
 
@@ -23,6 +22,12 @@ class Issue(models.Model):
         ('Resolved', 'Resolved'),
         ('Closed', 'Closed'),
     ]
+
+    # Before work is assigned, reporters can still edit, delete and add
+    # photos, and assignment moves the issue to Assigned.
+    PRE_ASSIGNMENT_STATUSES = ['Submitted', 'Under Review']
+    OPEN_STATUSES = ['Submitted', 'Under Review', 'Assigned', 'In Progress']
+    RESOLVED_STATUSES = ['Resolved', 'Closed']
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -241,6 +246,8 @@ class IssueNotification(models.Model):
 
     def __str__(self):
         return f"Notification for {self.recipient}: {self.message}"
+
+
 class IssueStatusHistory(models.Model):
     issue = models.ForeignKey(
         Issue,
@@ -268,6 +275,7 @@ class IssueStatusHistory(models.Model):
             f"{self.issue}: {self.previous_status} "
             f"to {self.new_status}"
         )
+
 
 class IssuePriorityHistory(models.Model):
     issue = models.ForeignKey(

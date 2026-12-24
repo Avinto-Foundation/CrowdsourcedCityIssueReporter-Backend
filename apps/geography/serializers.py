@@ -37,7 +37,6 @@ class MunicipalitySerializer(serializers.ModelSerializer):
         ]
 
 
-
 class WardSerializer(serializers.ModelSerializer):
     municipality_name = serializers.CharField(
         source='municipality.municipality_name',

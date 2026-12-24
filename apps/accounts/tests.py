@@ -1002,6 +1002,7 @@ class UserManagementListTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
+
 class StaffAccountCreationTests(APITestCase):
 
     def setUp(self):
@@ -1191,6 +1192,7 @@ class StaffAccountCreationTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
 
 class UserAccountStatusTests(APITestCase):
 

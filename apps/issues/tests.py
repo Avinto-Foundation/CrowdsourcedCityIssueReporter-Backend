@@ -29,7 +29,6 @@ from apps.issues.models import (
 )
 
 
-
 class IssueCreationTests(APITestCase):
 
     def setUp(self):
@@ -3417,6 +3416,7 @@ class IssueReopeningAndFeedbackTests(APITestCase):
             status.HTTP_401_UNAUTHORIZED
         )
 
+
 class IssueDashboardTests(APITestCase):
 
     def setUp(self):
@@ -3803,7 +3803,6 @@ class IssueDashboardTests(APITestCase):
             "No municipality assigned to this account."
         )
 
-
     def test_weekly_filter_returns_current_week_issues(self):
         self.client.force_authenticate(user=self.superadmin)
 
@@ -3912,6 +3911,7 @@ class IssueDashboardTests(APITestCase):
             response.status_code,
             status.HTTP_400_BAD_REQUEST
         )
+
 
 class IssueEditDeleteTests(APITestCase):
 
@@ -4122,6 +4122,7 @@ class IssueEditDeleteTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
+
 class IssueImageUploadTests(APITestCase):
 
     def setUp(self):
@@ -4181,7 +4182,6 @@ class IssueImageUploadTests(APITestCase):
             "issue-image-list-create",
             kwargs={"pk": self.issue.id}
         )
-
 
     def get_test_image(self):
         image_buffer = BytesIO()
@@ -4803,6 +4803,7 @@ class IssueImageUploadTests(APITestCase):
             3
         )
 
+
 class IssueDuplicateCheckTests(APITestCase):
 
     def setUp(self):
@@ -4926,6 +4927,7 @@ class IssueDuplicateCheckTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 0)
         self.assertEqual(len(response.data["possible_duplicates"]), 0)
+
     def test_does_not_find_issue_from_different_category(self):
         self.create_existing_issue(
             category=self.second_category,

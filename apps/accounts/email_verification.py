@@ -1,4 +1,3 @@
-
 import logging
 from smtplib import SMTPException
 
@@ -9,6 +8,8 @@ from django.utils import timezone
 from django.conf import settings
 from rest_framework import status
 from rest_framework.exceptions import APIException
+
+from apps.accounts.models import User
 
 
 EMAIL_VERIFICATION_SALT = 'accounts.email-verification'
@@ -46,8 +47,6 @@ def verify_email_token(token):
     Returns None when the token is invalid, expired, or no longer
     matches the user's current email address.
     """
-    from apps.accounts.models import User
-
     try:
         data = signing.loads(
             token,

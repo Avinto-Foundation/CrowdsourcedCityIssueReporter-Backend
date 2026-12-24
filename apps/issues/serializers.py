@@ -188,7 +188,6 @@ class PublicIssueSerializer(VoteCountsMixin, serializers.ModelSerializer):
         return round(float(obj.longitude), PUBLIC_COORDINATE_DECIMALS)
 
 
-
 class IssueMapSerializer(serializers.ModelSerializer):
     category = serializers.SerializerMethodField()
     latitude = serializers.SerializerMethodField()
@@ -220,9 +219,8 @@ class IssueMapSerializer(serializers.ModelSerializer):
     def get_longitude(self, obj) -> float:
         return round(float(obj.longitude), PUBLIC_COORDINATE_DECIMALS)
 
-class IssueAssignmentSerializer(serializers.ModelSerializer):
-    LOCKED_STATUSES = ['Resolved', 'Closed']
 
+class IssueAssignmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Issue
         fields = ['assigned_to']
@@ -234,7 +232,7 @@ class IssueAssignmentSerializer(serializers.ModelSerializer):
         }
 
     def validate(self, attrs):
-        if self.instance.status in self.LOCKED_STATUSES:
+        if self.instance.status in Issue.RESOLVED_STATUSES:
             raise serializers.ValidationError(
                 f"{self.instance.status} issues cannot be reassigned."
             )
