@@ -172,6 +172,9 @@ All routes are under `/api/`. "Public" means no login is needed.
 | GET | `<id>/` | Public | Issue detail (approximate location) |
 | GET | `map/` | Public | Map markers; same filters plus `min_lat`, `max_lat`, `min_lng`, `max_lng` |
 | GET | `mine/` | Registered User | Own submitted issues, newest first (exact location) |
+| GET | `admin/` | District Admin (own district), Superadmin | All issues with reporter, assignee and exact location; public filters plus `assigned_to`, `unassigned=true/false`, `priority`, `inactive_days` (open issues not updated in that many days) |
+| GET | `admin/<id>/` | District Admin (own district), Superadmin, Municipality Staff (own municipality) | Full issue details with reporter, assignee and exact location |
+| GET | `assigned/` | Municipality Staff | Issues assigned to you, with public filters and sorting |
 | GET | `following/` | Registered User | Followed issues, most recently followed first |
 | POST | `create/` | Registered User | Report an issue |
 | POST | `check-duplicates/` | Registered User | Find same-category issues within 100 m |
@@ -207,7 +210,6 @@ All routes are under `/api/`. "Public" means no login is needed.
 
 These are tracked in the project's backend requirements audit:
 
-- Public issue list and detail responses do not include status, priority or category name yet.
 - Registration is not atomic: if sending the verification email fails, the account is created but the response is an error.
 - An expired access cookie returns 401 even on public endpoints instead of treating the visitor as a guest.
 - Cookies use `secure=False` and `ALLOWED_HOSTS` is empty. Both must be configured before deployment.
@@ -219,7 +221,7 @@ These are tracked in the project's backend requirements audit:
 
 ## Project Status (24 December 2026)
 
-- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, voting, comments, flags, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, dashboards.
+- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, voting, comments, flags, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards.
 - **Not started:** flag moderation, heatmap data, API documentation.
 
 See the project's requirements baseline document for the item-by-item status.
