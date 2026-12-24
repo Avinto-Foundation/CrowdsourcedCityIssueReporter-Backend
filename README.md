@@ -117,6 +117,11 @@ python manage.py test
 
 The tests need a PostgreSQL user that is allowed to create a test database.
 
+## Dates and Times
+
+- All timestamps are stored and returned in UTC (ISO 8601). The frontend converts them to Nepal Time and Bikram Sambat for display.
+- Calendar dates sent to the API (`date_from`, `date_to`, `start_date`, `end_date`) and the dashboard's `week` and `month` periods use Nepal Time (UTC+05:45) days. Weeks start on Monday.
+
 ## Authentication Notes for the Frontend
 
 - Login sets `access_token` (15 minutes) and `refresh_token` (7 days) as HTTP-only cookies.
