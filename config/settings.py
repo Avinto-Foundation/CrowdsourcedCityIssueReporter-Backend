@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework_simplejwt.token_blacklist',
     'corsheaders',
+    'drf_spectacular',
     'apps.accounts.apps.AccountsConfig',
     'apps.categories.apps.CategoriesConfig',
     'apps.geography.apps.GeographyConfig',
@@ -181,6 +182,27 @@ REST_FRAMEWORK = {
     'EXCEPTION_HANDLER': (
         'apps.accounts.exceptions.cookie_auth_exception_handler'
     ),
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'Civic Valley API',
+    'DESCRIPTION': (
+        'Backend API for the Crowdsourced City Issue Reporter. '
+        'Authentication uses HTTP-only JWT cookies set by the login '
+        'endpoint; unsafe requests also need the X-CSRFToken header.'
+    ),
+    'VERSION': '1.0.0',
+    'SERVE_INCLUDE_SCHEMA': False,
+    'COMPONENT_SPLIT_REQUEST': True,
+    'ENUM_NAME_OVERRIDES': {
+        'IssueStatusEnum': 'apps.issues.models.Issue.STATUS_CHOICES',
+        'IssuePriorityEnum': 'apps.issues.models.Issue.PRIORITY_CHOICES',
+        'IssueFlagStatusEnum': 'apps.issues.models.IssueFlag.STATUS_CHOICES',
+        'ReopenRequestStatusEnum': (
+            'apps.issues.models.IssueReopenRequest.STATUS_CHOICES'
+        ),
+    },
 }
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),

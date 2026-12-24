@@ -1642,3 +1642,75 @@ class VerificationEmailFailureTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIn('If an active, unverified account', response.data['message'])
         send_mail.assert_called_once()
+
+
+class ApiDocumentationTests(APITestCase):
+
+    def test_schema_is_public_and_lists_endpoints(self):
+        response = self.client.get(reverse('api-schema'), {'format': 'json'})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        schema = response.json()
+        paths = schema['paths']
+
+        self.assertEqual(schema['info']['title'], 'Civic Valley API')
+
+        for path in [
+            '/api/auth/login/',
+            '/api/auth/register/',
+            '/api/issues/',
+            '/api/issues/{id}/',
+            '/api/issues/heatmap/',
+            '/api/issues/{id}/vote/',
+            '/api/issues/flags/{id}/review/',
+            '/api/issues/dashboard/',
+        ]:
+            self.assertIn(path, paths)
+
+    def test_schema_documents_cookie_authentication(self):
+        schema = self.client.get(
+            reverse('api-schema'),
+            {'format': 'json'},
+        ).json()
+
+        self.assertEqual(
+            schema['components']['securitySchemes']['cookieAuth'],
+            {'type': 'apiKey', 'in': 'cookie', 'name': 'access_token'},
+        )
+
+    def test_schema_documents_request_bodies_for_api_views(self):
+        paths = self.client.get(
+            reverse('api-schema'),
+            {'format': 'json'},
+        ).json()['paths']
+
+        vote = paths['/api/issues/{id}/vote/']['post']
+        login = paths['/api/auth/login/']['post']
+
+        self.assertIn('requestBody', vote)
+        self.assertIn('requestBody', login)
+
+    def test_swagger_page_loads(self):
+        response = self.client.get(reverse('api-docs'))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('swagger', response.content.decode().lower())
+
+    def test_schema_generates_without_warnings(self):
+        output_path = os.path.join(
+            os.path.dirname(__file__),
+            '__schema_test_output.yml',
+        )
+
+        try:
+            call_command(
+                'spectacular',
+                '--validate',
+                '--fail-on-warn',
+                '--file',
+                output_path,
+            )
+        finally:
+            if os.path.exists(output_path):
+                os.remove(output_path)
