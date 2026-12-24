@@ -6,6 +6,7 @@ from .views import (
     IssueDuplicateCheckView,
     IssueListView,
     IssueMapView,
+    IssueHeatmapView,
     MyIssueListView,
     FollowedIssueListView,
     IssueDetailView,
@@ -46,6 +47,7 @@ from .views import (
 urlpatterns = [
     path('', IssueListView.as_view(), name='issue-list'),
     path('map/', IssueMapView.as_view(), name='issue-map'),
+    path('heatmap/', IssueHeatmapView.as_view(), name='issue-heatmap'),
 
     path(
         'admin/',
