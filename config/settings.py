@@ -128,9 +128,14 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
-# Use a fast password hasher when running the test suite only.
-# Real accounts always use Django's default secure hasher.
-if len(sys.argv) > 1 and sys.argv[1] == 'test':
+# Use a fast password hasher when running the test suite only, with either
+# pytest or manage.py test. Real accounts always use Django's default
+# secure hasher.
+RUNNING_TESTS = 'pytest' in sys.modules or (
+    len(sys.argv) > 1 and sys.argv[1] == 'test'
+)
+
+if RUNNING_TESTS:
     PASSWORD_HASHERS = [
         'django.contrib.auth.hashers.MD5PasswordHasher',
     ]

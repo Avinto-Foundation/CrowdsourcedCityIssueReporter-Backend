@@ -111,9 +111,13 @@ The API is available at `http://127.0.0.1:8000/`. The Django admin is at `/admin
 
 ### 10. Run the tests
 
+The tests use pytest with pytest-django:
+
 ```bash
-python manage.py test
+pytest
 ```
+
+Run one app or one test class with, for example, `pytest apps/issues/tests.py` or `pytest apps/issues/tests.py::IssueDownvoteTests`. `python manage.py test` runs the same tests.
 
 The tests need a PostgreSQL user that is allowed to create a test database.
 
