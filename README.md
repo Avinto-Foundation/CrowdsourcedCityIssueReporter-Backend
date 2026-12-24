@@ -171,6 +171,8 @@ All routes are under `/api/`. "Public" means no login is needed.
 | GET | `/` | Public | List issues; filters: `category`, `district`, `municipality`, `ward`, `status`, `search`; `sort` = `newest`, `oldest`, `priority`, `most_upvoted`, `recently_updated` |
 | GET | `<id>/` | Public | Issue detail (approximate location) |
 | GET | `map/` | Public | Map markers; same filters plus `min_lat`, `max_lat`, `min_lng`, `max_lng` |
+| GET | `mine/` | Registered User | Own submitted issues, newest first (exact location) |
+| GET | `following/` | Registered User | Followed issues, most recently followed first |
 | POST | `create/` | Registered User | Report an issue |
 | POST | `check-duplicates/` | Registered User | Find same-category issues within 100 m |
 | GET, PUT, PATCH, DELETE | `<id>/edit-delete/` | Reporter | Edit or delete own issue while Submitted or Under Review |
