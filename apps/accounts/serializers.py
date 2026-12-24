@@ -119,6 +119,10 @@ class LoginSerializer(serializers.Serializer):
 
 # Handles viewing and updating the user's profile
 class UserProfileSerializer(serializers.ModelSerializer):
+    # The role name, as the login response gives it, so the frontend knows
+    # the user's role after a page reload. Read-only: users cannot change it.
+    role = serializers.CharField(source='role.role_name', read_only=True)
+
     class Meta:
         model = User
         fields = [
@@ -129,6 +133,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
             'phone_number',
             'profile_picture',
             'preferred_language',
+            'role',
         ]
         read_only_fields = ['id', 'username']
 
