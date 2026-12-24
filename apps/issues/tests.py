@@ -1959,7 +1959,10 @@ class IssueCreationTests(APITestCase):
 
         response = self.client.post(
             reverse("issue-flag", kwargs={"pk": issue.id}),
-            {"reason": "This issue contains misleading information."},
+            {
+                "reason": "Misleading",
+                "details": "This issue contains misleading information.",
+            },
             format="json"
         )
 
@@ -1972,7 +1975,8 @@ class IssueCreationTests(APITestCase):
             IssueFlag.objects.filter(
                 issue=issue,
                 user=self.user,
-                reason="This issue contains misleading information.",
+                reason="Misleading",
+                details="This issue contains misleading information.",
                 status="Pending"
             ).exists()
         )
@@ -1998,7 +2002,7 @@ class IssueCreationTests(APITestCase):
 
         response = self.client.post(
             reverse("issue-flag", kwargs={"pk": issue.id}),
-            {"reason": "Second flag"},
+            {"reason": "Fake"},
             format="json"
         )
 
@@ -2020,7 +2024,7 @@ class IssueCreationTests(APITestCase):
 
         response = self.client.post(
             reverse("issue-flag", kwargs={"pk": issue.id}),
-            {"reason": "Inappropriate content"},
+            {"reason": "Inappropriate"},
             format="json"
         )
 
@@ -2044,7 +2048,7 @@ class IssueCreationTests(APITestCase):
 
         response = self.client.post(
             reverse("issue-flag", kwargs={"pk": issue.id}),
-            {"reason": "Inappropriate content"},
+            {"reason": "Inappropriate"},
             format="json"
         )
 
@@ -2058,7 +2062,7 @@ class IssueCreationTests(APITestCase):
 
         response = self.client.post(
             reverse("issue-flag", kwargs={"pk": 99999}),
-            {"reason": "Inappropriate content"},
+            {"reason": "Inappropriate"},
             format="json"
         )
 
@@ -2107,7 +2111,7 @@ class IssueCreationTests(APITestCase):
         response = self.client.post(
             reverse("issue-flag", kwargs={"pk": issue.id}),
             {
-                "reason": "Inappropriate content",
+                "reason": "Inappropriate",
                 "status": "Dismissed"
             },
             format="json"
@@ -6763,3 +6767,514 @@ class AdminIssueViewTests(APITestCase):
             self.client.force_authenticate(user=user)
             response = self.client.get(self.assigned_url)
             self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class IssueFlagModerationTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        staff_role = Role.objects.get(role_name="Municipality Staff")
+        admin_role = Role.objects.get(role_name="District Admin")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        self.district = District.objects.create(district_name="Test District")
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Test Municipality",
+        )
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+
+        self.other_district = District.objects.create(
+            district_name="Other District"
+        )
+        self.other_municipality = Municipality.objects.create(
+            district=self.other_district,
+            municipality_name="Other Municipality",
+        )
+        self.other_ward = Ward.objects.create(
+            municipality=self.other_municipality,
+            ward_number=1,
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username.title(),
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("flagreporter", registered_role)
+        self.flagger = create_user("flagger", registered_role)
+        self.second_flagger = create_user("flagger2", registered_role)
+        self.staff = create_user(
+            "flagstaff",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.district_admin = create_user(
+            "flagadmin",
+            admin_role,
+            district=self.district,
+        )
+        self.other_district_admin = create_user(
+            "flagotheradmin",
+            admin_role,
+            district=self.other_district,
+        )
+        self.superadmin = create_user("flagsuper", superadmin_role)
+
+        self.issue = self.create_issue("Fake pothole report")
+        self.other_issue = self.create_issue(
+            "Other district issue",
+            ward=self.other_ward,
+        )
+
+        self.flag = IssueFlag.objects.create(
+            issue=self.issue,
+            user=self.flagger,
+            reason="Fake",
+            details="There is no pothole here.",
+        )
+        self.second_flag = IssueFlag.objects.create(
+            issue=self.issue,
+            user=self.second_flagger,
+            reason="Misleading",
+        )
+        self.other_flag = IssueFlag.objects.create(
+            issue=self.other_issue,
+            user=self.flagger,
+            reason="Duplicate",
+        )
+
+        self.flag_list_url = reverse("admin-issue-flag-list")
+
+    def create_issue(self, title, ward=None):
+        return Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=ward or self.ward,
+            title=title,
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+    def review(self, flag, data, user=None):
+        self.client.force_authenticate(user=user or self.district_admin)
+
+        return self.client.patch(
+            reverse("issue-flag-review", args=[flag.id]),
+            data,
+            format="json",
+        )
+
+    def set_visibility(self, issue, is_hidden, user=None):
+        self.client.force_authenticate(user=user or self.district_admin)
+
+        return self.client.patch(
+            reverse("issue-visibility", args=[issue.id]),
+            {"is_hidden": is_hidden},
+            format="json",
+        )
+
+    # Flag reasons
+
+    def test_flag_reason_must_be_a_fixed_choice(self):
+        self.client.force_authenticate(user=self.reporter)
+
+        response = self.client.post(
+            reverse("issue-flag", args=[self.other_issue.id]),
+            {"reason": "I do not like it"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("reason", response.data)
+
+    def test_flag_accepts_each_reason_with_optional_details(self):
+        for index, reason in enumerate(
+            ["Inappropriate", "Fake", "Duplicate", "Misleading"]
+        ):
+            issue = self.create_issue(f"Issue {index}")
+            self.client.force_authenticate(user=self.flagger)
+
+            response = self.client.post(
+                reverse("issue-flag", args=[issue.id]),
+                {"reason": reason},
+                format="json",
+            )
+
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(response.data["reason"], reason)
+            self.assertEqual(response.data["details"], "")
+
+    # Flag list
+
+    def test_district_admin_sees_flags_in_own_district(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.get(self.flag_list_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            {flag["id"] for flag in response.data["results"]},
+            {self.flag.id, self.second_flag.id},
+        )
+
+    def test_superadmin_sees_all_flags(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(self.flag_list_url)
+
+        self.assertEqual(response.data["count"], 3)
+
+    def test_flag_list_includes_issue_flagger_and_details(self):
+        self.client.force_authenticate(user=self.district_admin)
+
+        response = self.client.get(self.flag_list_url, {"reason": "Fake"})
+        flag = response.data["results"][0]
+
+        self.assertEqual(flag["issue"]["id"], self.issue.id)
+        self.assertEqual(flag["issue"]["title"], self.issue.title)
+        self.assertFalse(flag["issue"]["is_hidden"])
+        self.assertEqual(flag["flagged_by"]["id"], self.flagger.id)
+        self.assertEqual(flag["details"], "There is no pothole here.")
+        self.assertEqual(flag["status"], "Pending")
+        self.assertIsNone(flag["reviewed_by"])
+
+    def test_flag_list_filters_by_status_and_rejects_invalid_values(self):
+        self.review(self.flag, {"status": "Dismissed"})
+        self.client.force_authenticate(user=self.district_admin)
+
+        pending = self.client.get(self.flag_list_url, {"status": "Pending"})
+
+        self.assertEqual(
+            [flag["id"] for flag in pending.data["results"]],
+            [self.second_flag.id],
+        )
+
+        for params in [{"status": "Open"}, {"reason": "Spam"}]:
+            response = self.client.get(self.flag_list_url, params)
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+    def test_staff_and_residents_cannot_view_flags(self):
+        for user in [self.staff, self.reporter]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.flag_list_url)
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    # Reviewing flags
+
+    def test_admin_can_dismiss_flag(self):
+        response = self.review(
+            self.flag,
+            {"status": "Dismissed", "notes": "The pothole exists."},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], "Dismissed")
+        self.assertEqual(
+            response.data["reviewed_by"]["id"],
+            self.district_admin.id,
+        )
+
+        self.flag.refresh_from_db()
+        self.assertEqual(self.flag.review_notes, "The pothole exists.")
+        self.assertIsNotNone(self.flag.reviewed_at)
+
+        self.issue.refresh_from_db()
+        self.assertFalse(self.issue.is_hidden)
+
+        self.second_flag.refresh_from_db()
+        self.assertEqual(self.second_flag.status, "Pending")
+
+    def test_reviewing_flag_without_hiding_keeps_issue_public(self):
+        response = self.review(self.flag, {"status": "Reviewed"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.issue.refresh_from_db()
+        self.assertFalse(self.issue.is_hidden)
+
+    def test_reviewing_flag_can_hide_issue_and_settle_other_flags(self):
+        response = self.review(
+            self.flag,
+            {"status": "Reviewed", "hide_issue": True, "notes": "Fake."},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["issue"]["is_hidden"])
+
+        self.issue.refresh_from_db()
+        self.assertTrue(self.issue.is_hidden)
+
+        self.second_flag.refresh_from_db()
+        self.assertEqual(self.second_flag.status, "Reviewed")
+        self.assertEqual(self.second_flag.reviewed_by, self.district_admin)
+
+        notification = IssueNotification.objects.get(recipient=self.reporter)
+        self.assertIn("hidden from public view", notification.message)
+
+    def test_dismissed_flag_cannot_hide_issue(self):
+        response = self.review(
+            self.flag,
+            {"status": "Dismissed", "hide_issue": True},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.flag.refresh_from_db()
+        self.assertEqual(self.flag.status, "Pending")
+
+    def test_flag_cannot_be_reviewed_twice_or_set_to_pending(self):
+        self.review(self.flag, {"status": "Dismissed"})
+
+        repeated = self.review(self.flag, {"status": "Reviewed"})
+        pending = self.review(self.second_flag, {"status": "Pending"})
+
+        self.assertEqual(repeated.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(pending.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_district_admin_cannot_review_flags_outside_district(self):
+        response = self.review(
+            self.flag,
+            {"status": "Dismissed"},
+            user=self.other_district_admin,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.flag.refresh_from_db()
+        self.assertEqual(self.flag.status, "Pending")
+
+    def test_superadmin_can_review_any_flag(self):
+        response = self.review(
+            self.other_flag,
+            {"status": "Dismissed"},
+            user=self.superadmin,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_staff_cannot_review_flags_and_missing_flag_returns_404(self):
+        response = self.review(self.flag, {"status": "Dismissed"}, user=self.staff)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=self.superadmin)
+        response = self.client.patch(
+            reverse("issue-flag-review", args=[99999]),
+            {"status": "Dismissed"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    # Hidden issues
+
+    def test_hidden_issue_is_removed_from_public_views(self):
+        IssueSubscription.objects.create(issue=self.issue, user=self.flagger)
+        self.set_visibility(self.issue, True)
+
+        self.client.force_authenticate(user=None)
+
+        list_ids = {
+            issue["id"]
+            for issue in self.client.get(reverse("issue-list")).data["results"]
+        }
+        map_ids = {
+            issue["id"]
+            for issue in self.client.get(reverse("issue-map")).data["results"]
+        }
+        detail = self.client.get(reverse("issue-detail", args=[self.issue.id]))
+
+        self.assertNotIn(self.issue.id, list_ids)
+        self.assertNotIn(self.issue.id, map_ids)
+        self.assertEqual(detail.status_code, status.HTTP_404_NOT_FOUND)
+
+        self.client.force_authenticate(user=self.flagger)
+        following = self.client.get(reverse("followed-issue-list"))
+        self.assertEqual(following.data["count"], 0)
+
+    def test_hidden_issue_is_not_suggested_as_duplicate(self):
+        visible_issue = self.create_issue("Visible pothole")
+        self.set_visibility(self.issue, True)
+
+        self.client.force_authenticate(user=self.flagger)
+        response = self.client.post(
+            reverse("issue-duplicate-check"),
+            {
+                "category": self.category.id,
+                "latitude": 27.7172,
+                "longitude": 85.3240,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        duplicate_ids = [
+            match["issue"]["id"]
+            for match in response.data["possible_duplicates"]
+        ]
+
+        self.assertIn(visible_issue.id, duplicate_ids)
+        self.assertNotIn(self.issue.id, duplicate_ids)
+
+    def test_reporter_and_responsible_staff_can_still_view_hidden_issue(self):
+        self.set_visibility(self.issue, True)
+
+        for user in [self.reporter, self.staff, self.district_admin]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(
+                reverse("issue-detail", args=[self.issue.id])
+            )
+
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.client.force_authenticate(user=self.reporter)
+        mine = self.client.get(reverse("my-issue-list")).data["results"]
+        hidden_by_id = {issue["id"]: issue["is_hidden"] for issue in mine}
+
+        self.assertTrue(hidden_by_id[self.issue.id])
+        self.assertFalse(hidden_by_id[self.other_issue.id])
+
+    def test_admin_can_restore_hidden_issue(self):
+        self.set_visibility(self.issue, True)
+
+        response = self.set_visibility(self.issue, False)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"id": self.issue.id, "is_hidden": False})
+
+        self.client.force_authenticate(user=None)
+        detail = self.client.get(reverse("issue-detail", args=[self.issue.id]))
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+
+        latest = IssueNotification.objects.filter(
+            recipient=self.reporter
+        ).order_by("-id").first()
+        self.assertIn("visible to the public again", latest.message)
+
+    def test_visibility_rejects_unchanged_value_and_other_districts(self):
+        unchanged = self.set_visibility(self.issue, False)
+        other_district = self.set_visibility(
+            self.issue,
+            True,
+            user=self.other_district_admin,
+        )
+        staff = self.set_visibility(self.issue, True, user=self.staff)
+
+        self.assertEqual(unchanged.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(other_district.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(staff.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.issue.refresh_from_db()
+        self.assertFalse(self.issue.is_hidden)
+
+    def test_admin_issue_list_filters_hidden_and_flagged(self):
+        clean_issue = self.create_issue("Clean issue")
+        self.set_visibility(self.issue, True)
+
+        self.client.force_authenticate(user=self.district_admin)
+        list_url = reverse("admin-issue-list")
+
+        hidden = self.client.get(list_url, {"hidden": "true"})
+        flagged = self.client.get(list_url, {"flagged": "true"})
+        not_flagged = self.client.get(list_url, {"flagged": "false"})
+        invalid = self.client.get(list_url, {"hidden": "maybe"})
+
+        def ids(response):
+            return {issue["id"] for issue in response.data["results"]}
+
+        self.assertEqual(ids(hidden), {self.issue.id})
+        self.assertTrue(hidden.data["results"][0]["is_hidden"])
+        self.assertEqual(ids(flagged), {self.issue.id})
+        self.assertEqual(ids(not_flagged), {clean_issue.id})
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class IssueFlagReasonMigrationTests(APITestCase):
+
+    def test_free_text_reasons_are_converted_and_kept_in_details(self):
+        import importlib
+
+        from django.apps import apps as django_apps
+
+        migration = importlib.import_module(
+            "apps.issues.migrations.0015_convert_flag_reasons_to_choices"
+        )
+
+        role = Role.objects.get(role_name="Registered User")
+        reporter = User.objects.create_user(
+            username="migrationreporter",
+            email="migrationreporter@example.com",
+            password="TestPassword123!",
+            full_name="Migration Reporter",
+            role=role,
+        )
+        flagger = User.objects.create_user(
+            username="migrationflagger",
+            email="migrationflagger@example.com",
+            password="TestPassword123!",
+            full_name="Migration Flagger",
+            role=role,
+        )
+        district = District.objects.create(district_name="Test District")
+        municipality = Municipality.objects.create(
+            district=district,
+            municipality_name="Test Municipality",
+        )
+        ward = Ward.objects.create(municipality=municipality, ward_number=1)
+        category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        def create_issue(title):
+            return Issue.objects.create(
+                user=reporter,
+                category=category,
+                ward=ward,
+                title=title,
+                description="Test description",
+                latitude=27.7172,
+                longitude=85.3240,
+            )
+
+        matching = IssueFlag.objects.create(
+            issue=create_issue("First"),
+            user=flagger,
+            reason="fake",
+        )
+        free_text = IssueFlag.objects.create(
+            issue=create_issue("Second"),
+            user=flagger,
+            reason="Spam content",
+        )
+
+        migration.convert_flag_reasons(django_apps, None)
+
+        matching.refresh_from_db()
+        free_text.refresh_from_db()
+
+        self.assertEqual(matching.reason, "Fake")
+        self.assertEqual(matching.details, "")
+        self.assertEqual(free_text.reason, "Inappropriate")
+        self.assertEqual(free_text.details, "Spam content")

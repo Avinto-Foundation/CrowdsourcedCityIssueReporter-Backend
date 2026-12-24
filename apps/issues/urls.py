@@ -27,6 +27,9 @@ from .views import (
     AdminIssueListView,
     AdminIssueDetailView,
     StaffAssignedIssueListView,
+    AdminIssueFlagListView,
+    IssueFlagReviewView,
+    IssueVisibilityView,
     IssuePriorityUpdateView,
     IssueStatusUpdateView,
     IssueAdminStatusUpdateView,
@@ -53,6 +56,18 @@ urlpatterns = [
         'admin/<int:pk>/',
         AdminIssueDetailView.as_view(),
         name='admin-issue-detail'
+    ),
+
+    path(
+        'flags/',
+        AdminIssueFlagListView.as_view(),
+        name='admin-issue-flag-list'
+    ),
+
+    path(
+        'flags/<int:pk>/review/',
+        IssueFlagReviewView.as_view(),
+        name='issue-flag-review'
     ),
 
     path(
@@ -173,6 +188,12 @@ urlpatterns = [
         '<int:pk>/assign/',
         IssueAssignmentView.as_view(),
         name='issue-assign'
+    ),
+
+    path(
+        '<int:pk>/visibility/',
+        IssueVisibilityView.as_view(),
+        name='issue-visibility'
     ),
 
     path(

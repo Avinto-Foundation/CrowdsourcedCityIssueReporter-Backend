@@ -71,6 +71,7 @@ class IssueSerializer(serializers.ModelSerializer):
             'longitude',
             'status',
             'priority',
+            'is_hidden',
             'vote_count',
             'created_at',
             'updated_at',
@@ -80,6 +81,7 @@ class IssueSerializer(serializers.ModelSerializer):
             'created_at',
             'status',
             'priority',
+            'is_hidden',
             'updated_at',
             'vote_count',
         ]
@@ -245,6 +247,7 @@ class IssueFlagSerializer(serializers.ModelSerializer):
             'issue',
             'user',
             'reason',
+            'details',
             'status',
             'created_at',
         ]
@@ -395,6 +398,60 @@ class AdminIssueSerializer(IssueSerializer):
 
     def get_assigned_to_details(self, obj):
         return get_user_summary(obj.assigned_to)
+
+
+class AdminIssueFlagSerializer(serializers.ModelSerializer):
+    issue = serializers.SerializerMethodField()
+    flagged_by = serializers.SerializerMethodField()
+    reviewed_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = IssueFlag
+        fields = [
+            'id',
+            'issue',
+            'flagged_by',
+            'reason',
+            'details',
+            'status',
+            'reviewed_by',
+            'reviewed_at',
+            'review_notes',
+            'created_at',
+        ]
+        read_only_fields = fields
+
+    def get_issue(self, obj):
+        return {
+            'id': obj.issue.id,
+            'title': obj.issue.title,
+            'status': obj.issue.status,
+            'is_hidden': obj.issue.is_hidden,
+        }
+
+    def get_flagged_by(self, obj):
+        return get_user_summary(obj.user)
+
+    def get_reviewed_by(self, obj):
+        return get_user_summary(obj.reviewed_by)
+
+
+class IssueFlagReviewSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=['Reviewed', 'Dismissed'])
+    hide_issue = serializers.BooleanField(default=False)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        if attrs['status'] == 'Dismissed' and attrs['hide_issue']:
+            raise serializers.ValidationError(
+                {"hide_issue": "A dismissed flag cannot hide the issue."}
+            )
+
+        return attrs
+
+
+class IssueVisibilitySerializer(serializers.Serializer):
+    is_hidden = serializers.BooleanField()
 
 
 class IssueAssignmentHistorySerializer(serializers.ModelSerializer):
