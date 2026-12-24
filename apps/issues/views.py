@@ -47,6 +47,8 @@ from .serializers import (
     IssueSubscriptionSerializer,
     IssueNotificationSerializer,
     IssueStatusHistorySerializer,
+    PublicIssueStatusHistorySerializer,
+    InternalIssueStatusHistorySerializer,
     IssueAssignmentHistorySerializer,
     IssuePriorityUpdateSerializer,
     IssuePriorityHistorySerializer,
@@ -808,6 +810,57 @@ class IssuePriorityUpdateView(APIView):
         )
 
 
+def is_responsible_for_issue(user, issue):
+    """
+    Return True for Superadmins, District Admins of the issue's district
+    and Municipality Staff of the issue's municipality.
+    """
+    if not user.is_authenticated or user.role is None:
+        return False
+
+    role_name = user.role.role_name
+
+    if role_name == 'Superadmin':
+        return True
+
+    if role_name == 'District Admin':
+        return user.district_id == issue.ward.municipality.district_id
+
+    if role_name == 'Municipality Staff':
+        return user.municipality_id == issue.ward.municipality_id
+
+    return False
+
+
+class IssueStatusHistoryView(generics.ListAPIView):
+    permission_classes = [AllowAny]
+    pagination_class = None
+
+    def get_issue(self):
+        if not hasattr(self, '_issue'):
+            try:
+                self._issue = Issue.objects.select_related(
+                    'ward__municipality'
+                ).get(pk=self.kwargs['pk'])
+            except Issue.DoesNotExist:
+                raise NotFound("Issue not found.")
+
+        return self._issue
+
+    def get_serializer_class(self):
+        # Everyone can follow an issue's progress, but who made each
+        # change and internal remarks are only shown to responsible staff.
+        if is_responsible_for_issue(self.request.user, self.get_issue()):
+            return InternalIssueStatusHistorySerializer
+
+        return PublicIssueStatusHistorySerializer
+
+    def get_queryset(self):
+        return IssueStatusHistory.objects.filter(
+            issue=self.get_issue()
+        ).select_related('changed_by__role').order_by('created_at', 'id')
+
+
 class IssueAssignmentHistoryView(generics.ListAPIView):
     serializer_class = IssueAssignmentHistorySerializer
     permission_classes = [IsAuthenticated]
@@ -824,22 +877,7 @@ class IssueAssignmentHistoryView(generics.ListAPIView):
     def check_issue_access(self, issue):
         # Staff identities are not public, so only administrators and
         # staff responsible for the issue's area can view assignments.
-        user = self.request.user
-        role_name = user.role.role_name
-
-        if role_name == 'Superadmin':
-            return
-
-        if (
-            role_name == 'District Admin'
-            and user.district_id == issue.ward.municipality.district_id
-        ):
-            return
-
-        if (
-            role_name == 'Municipality Staff'
-            and user.municipality_id == issue.ward.municipality_id
-        ):
+        if is_responsible_for_issue(self.request.user, issue):
             return
 
         raise PermissionDenied(

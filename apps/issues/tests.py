@@ -6141,3 +6141,206 @@ class IssueAdminStatusUpdateTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class IssueStatusHistoryViewTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        staff_role = Role.objects.get(role_name="Municipality Staff")
+        admin_role = Role.objects.get(role_name="District Admin")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        self.district = District.objects.create(district_name="Test District")
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Test Municipality",
+        )
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+        self.other_district = District.objects.create(
+            district_name="Other District"
+        )
+        self.other_municipality = Municipality.objects.create(
+            district=self.other_district,
+            municipality_name="Other Municipality",
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username.title(),
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("timelinereporter", registered_role)
+        self.staff = create_user(
+            "timelinestaff",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.other_staff = create_user(
+            "timelineotherstaff",
+            staff_role,
+            municipality=self.other_municipality,
+            district=self.other_district,
+        )
+        self.district_admin = create_user(
+            "timelineadmin",
+            admin_role,
+            district=self.district,
+        )
+        self.other_district_admin = create_user(
+            "timelineotheradmin",
+            admin_role,
+            district=self.other_district,
+        )
+        self.superadmin = create_user("timelinesuper", superadmin_role)
+
+        self.issue = Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title="Pothole on Main Road",
+            description="There is a large pothole.",
+            latitude=27.7172,
+            longitude=85.3240,
+            status="In Progress",
+            assigned_to=self.staff,
+        )
+
+        IssueStatusHistory.objects.create(
+            issue=self.issue,
+            previous_status="Submitted",
+            new_status="Assigned",
+            changed_by=self.district_admin,
+            remarks="Issue assigned to Municipality Staff.",
+        )
+        IssueStatusHistory.objects.create(
+            issue=self.issue,
+            previous_status="Assigned",
+            new_status="In Progress",
+            changed_by=self.staff,
+            remarks="Repair crew scheduled.",
+        )
+
+        self.url = reverse("issue-status-history", args=[self.issue.id])
+
+    def test_guest_can_view_status_timeline_oldest_first(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 2)
+        self.assertEqual(
+            [
+                (entry["previous_status"], entry["new_status"])
+                for entry in response.data
+            ],
+            [("Submitted", "Assigned"), ("Assigned", "In Progress")],
+        )
+        self.assertIn("created_at", response.data[0])
+
+    def test_public_timeline_hides_staff_and_remarks(self):
+        for user in [None, self.reporter, self.other_staff,
+                     self.other_district_admin]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.url)
+
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+            for entry in response.data:
+                self.assertNotIn("changed_by", entry)
+                self.assertNotIn("remarks", entry)
+
+    def test_responsible_staff_and_admins_see_full_details(self):
+        for user in [self.staff, self.district_admin, self.superadmin]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.url)
+
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+            latest = response.data[-1]
+
+            self.assertEqual(latest["remarks"], "Repair crew scheduled.")
+            self.assertEqual(
+                latest["changed_by"],
+                {
+                    "id": self.staff.id,
+                    "full_name": self.staff.full_name,
+                    "role": "Municipality Staff",
+                },
+            )
+
+    def test_new_status_change_appears_in_timeline(self):
+        self.client.force_authenticate(user=self.staff)
+        self.client.patch(
+            reverse("issue-status-update", args=[self.issue.id]),
+            {"status": "Resolved"},
+            format="json",
+        )
+
+        self.client.force_authenticate(user=None)
+        response = self.client.get(self.url)
+
+        self.assertEqual(len(response.data), 3)
+        self.assertEqual(response.data[-1]["new_status"], "Resolved")
+
+    def test_issue_without_changes_has_empty_timeline(self):
+        new_issue = Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title="Broken streetlight",
+            description="Not working.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        response = self.client.get(
+            reverse("issue-status-history", args=[new_issue.id])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_timeline_only_includes_this_issues_changes(self):
+        other_issue = Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title="Other issue",
+            description="Other.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+        IssueStatusHistory.objects.create(
+            issue=other_issue,
+            previous_status="Submitted",
+            new_status="Under Review",
+            changed_by=self.district_admin,
+        )
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(len(response.data), 2)
+
+    def test_timeline_for_nonexistent_issue_returns_404(self):
+        response = self.client.get(
+            reverse("issue-status-history", args=[99999])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
