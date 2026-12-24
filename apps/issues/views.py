@@ -39,6 +39,9 @@ from .serializers import (
     ALLOWED_IMAGE_CONTENT_TYPES,
     IssueSerializer,
     PublicIssueSerializer,
+    PublicIssueDetailSerializer,
+    IssueVoteSerializer,
+    get_vote_counts,
     IssueMapSerializer,
     IssueImageSerializer,
     IssueAssignmentSerializer,
@@ -78,9 +81,12 @@ from .permissions import (
 )
 
 
-def with_vote_count(queryset):
+def with_vote_counts(queryset):
     # Count votes in the same query instead of once per issue.
-    return queryset.annotate(vote_count=Count('votes'))
+    return queryset.annotate(
+        upvote_count=Count('votes', filter=Q(votes__vote_type='Up')),
+        downvote_count=Count('votes', filter=Q(votes__vote_type='Down')),
+    )
 
 
 class IssueCreateView(generics.CreateAPIView):
@@ -134,7 +140,7 @@ class IssueDuplicateCheckView(APIView):
             111320 * max(abs(math.cos(math.radians(latitude))), 0.000001)
         )
 
-        candidates = with_vote_count(Issue.objects.select_related(
+        candidates = with_vote_counts(Issue.objects.select_related(
             'category',
             'ward__municipality__district'
         )).filter(
@@ -270,7 +276,7 @@ def apply_issue_filters(queryset, params):
         queryset = queryset.order_by('-updated_at')
 
     elif sort_by == 'most_upvoted':
-        queryset = queryset.order_by('-vote_count', '-created_at')
+        queryset = queryset.order_by('-upvote_count', '-created_at')
 
     else:
         queryset = queryset.order_by('-created_at')
@@ -283,7 +289,7 @@ class IssueListView(generics.ListAPIView):
     permission_classes = [AllowAny]
 
     def get_queryset(self):
-        queryset = with_vote_count(Issue.objects.filter(
+        queryset = with_vote_counts(Issue.objects.filter(
             is_hidden=False
         ).select_related(
             'category',
@@ -419,7 +425,7 @@ class MyIssueListView(generics.ListAPIView):
 
     def get_queryset(self):
         # Reporters see their own issues with exact coordinates.
-        return with_vote_count(Issue.objects.filter(
+        return with_vote_counts(Issue.objects.filter(
             user=self.request.user
         ).select_related(
             'category',
@@ -434,7 +440,7 @@ class FollowedIssueListView(generics.ListAPIView):
     def get_queryset(self):
         # Followed issues may belong to other users, so they use the
         # public representation with approximate coordinates.
-        return with_vote_count(Issue.objects.filter(
+        return with_vote_counts(Issue.objects.filter(
             subscriptions__user=self.request.user,
             is_hidden=False,
         ).select_related(
@@ -444,11 +450,11 @@ class FollowedIssueListView(generics.ListAPIView):
 
 
 class IssueDetailView(generics.RetrieveAPIView):
-    queryset = with_vote_count(Issue.objects.select_related(
+    queryset = with_vote_counts(Issue.objects.select_related(
         'category',
         'ward__municipality__district'
     ))
-    serializer_class = PublicIssueSerializer
+    serializer_class = PublicIssueDetailSerializer
     permission_classes = [AllowAny]
 
     def get_object(self):
@@ -469,7 +475,7 @@ class IssueUpdateDeleteView(generics.RetrieveUpdateDestroyAPIView):
     http_method_names = ['get', 'put', 'patch', 'delete']
 
     def get_queryset(self):
-        return with_vote_count(Issue.objects.filter(
+        return with_vote_counts(Issue.objects.filter(
             user=self.request.user
         ).select_related(
             'category',
@@ -529,22 +535,43 @@ class IssueVoteView(APIView):
     permission_classes = [IsRegisteredUser]
 
     def post(self, request, pk):
+        serializer = IssueVoteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        vote_type = serializer.validated_data['vote_type']
+        vote_name = 'upvoted' if vote_type == 'Up' else 'downvoted'
+
         issue = get_issue_for_interaction(pk, request.user)
 
-        vote, created = IssueVote.objects.get_or_create(
-            issue=issue,
-            user=request.user
-        )
-
-        if not created:
-            return Response(
-                {"detail": "You have already upvoted this issue."},
-                status=status.HTTP_400_BAD_REQUEST
+        with transaction.atomic():
+            vote, created = IssueVote.objects.select_for_update(
+            ).get_or_create(
+                issue=issue,
+                user=request.user,
+                defaults={'vote_type': vote_type},
             )
 
+            if not created and vote.vote_type == vote_type:
+                return Response(
+                    {"detail": f"You have already {vote_name} this issue."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if not created:
+                # Switching between an upvote and a downvote.
+                vote.vote_type = vote_type
+                vote.save(update_fields=['vote_type'])
+
+        upvote_count, downvote_count = get_vote_counts(issue)
+
         return Response(
-            {"detail": "Issue upvoted successfully."},
-            status=status.HTTP_201_CREATED
+            {
+                "detail": f"Issue {vote_name} successfully.",
+                "vote_type": vote_type,
+                "upvote_count": upvote_count,
+                "downvote_count": downvote_count,
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK
         )
 
 
@@ -559,14 +586,14 @@ class IssueRemoveVoteView(APIView):
             )
         except IssueVote.DoesNotExist:
             return Response(
-                {"detail": "You have not upvoted this issue."},
+                {"detail": "You have not voted on this issue."},
                 status=status.HTTP_404_NOT_FOUND
             )
 
         vote.delete()
 
         return Response(
-            {"detail": "Upvote removed successfully."},
+            {"detail": "Vote removed successfully."},
             status=status.HTTP_200_OK
         )
 
@@ -957,7 +984,7 @@ OPEN_ISSUE_STATUSES = ['Submitted', 'Under Review', 'Assigned', 'In Progress']
 
 
 def get_admin_issue_queryset():
-    return with_vote_count(Issue.objects.select_related(
+    return with_vote_counts(Issue.objects.select_related(
         'category',
         'ward__municipality__district',
         'user',
