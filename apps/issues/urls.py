@@ -14,6 +14,7 @@ from .views import (
     IssueRemoveVoteView,
     IssueCommentListCreateView,
     IssueCommentDetailView,
+    IssueCommentRemoveView,
     IssueFlagCreateView,
     IssueSubscriptionCreateView,
     IssueSubscriptionDeleteView,
@@ -140,6 +141,12 @@ urlpatterns = [
         'comments/<int:pk>/',
         IssueCommentDetailView.as_view(),
         name='issue-comment-detail'
+    ),
+
+    path(
+        'comments/<int:pk>/remove/',
+        IssueCommentRemoveView.as_view(),
+        name='issue-comment-remove'
     ),
 
     path(

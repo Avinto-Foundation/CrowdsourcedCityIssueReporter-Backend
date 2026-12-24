@@ -133,6 +133,24 @@ def notify_visibility_changed(issue, changed_by):
     notify_users(issue, [issue.user], message, exclude=[changed_by])
 
 
+def notify_comment_removed(comment, removed_by):
+    issue = comment.issue
+    message = (
+        f'Your comment on issue #{issue.id} "{short_title(issue)}" was '
+        'removed by a moderator.'
+    )
+
+    if comment.removal_reason:
+        reason = comment.removal_reason
+
+        if len(message) + len(reason) + 9 > 255:
+            reason = reason[:255 - len(message) - 12].rstrip() + '...'
+
+        message = f'{message} Reason: {reason}'
+
+    notify_users(issue, [comment.user], message, exclude=[removed_by])
+
+
 def notify_new_comment(issue, comment):
     notify_users(
         issue,

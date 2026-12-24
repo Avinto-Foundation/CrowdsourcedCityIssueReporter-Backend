@@ -239,6 +239,10 @@ class IssueCommentSerializer(serializers.ModelSerializer):
         ]
 
 
+class IssueCommentRemovalSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True)
+
+
 class IssueFlagSerializer(serializers.ModelSerializer):
     class Meta:
         model = IssueFlag
