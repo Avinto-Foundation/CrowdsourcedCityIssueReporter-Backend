@@ -1384,3 +1384,120 @@ class UserAccountStatusTests(APITestCase):
 
         self.registered_user.refresh_from_db()
         self.assertTrue(self.registered_user.is_active)
+
+
+class LanguagePreferenceTests(APITestCase):
+
+    def setUp(self):
+        self.role = Role.objects.get(role_name='Registered User')
+
+        self.user = User.objects.create_user(
+            username='languageuser01',
+            full_name='Language User',
+            email='languageuser01@example.com',
+            password='StrongTestPass!2026',
+            role=self.role,
+            email_verified_at=timezone.now(),
+        )
+
+        self.profile_url = reverse('user-profile')
+
+    def register(self, **extra):
+        data = {
+            'username': 'languageuser02',
+            'full_name': 'New Language User',
+            'email': 'languageuser02@example.com',
+            'password': 'StrongTestPass!2026',
+            'password_confirm': 'StrongTestPass!2026',
+            **extra,
+        }
+
+        return self.client.post(reverse('register'), data, format='json')
+
+    def test_language_defaults_to_english(self):
+        response = self.register()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['user']['preferred_language'], 'en')
+        self.assertEqual(
+            User.objects.get(username='languageuser02').preferred_language,
+            'en',
+        )
+
+    def test_user_can_choose_nepali_when_registering(self):
+        response = self.register(preferred_language='ne')
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['user']['preferred_language'], 'ne')
+
+    def test_invalid_language_is_rejected_at_registration(self):
+        response = self.register(preferred_language='fr')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('preferred_language', response.data)
+        self.assertFalse(
+            User.objects.filter(username='languageuser02').exists()
+        )
+
+    def test_profile_shows_and_updates_language(self):
+        self.client.force_authenticate(user=self.user)
+
+        profile = self.client.get(self.profile_url)
+        self.assertEqual(profile.data['preferred_language'], 'en')
+
+        response = self.client.patch(
+            self.profile_url,
+            {'preferred_language': 'ne'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['preferred_language'], 'ne')
+
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.preferred_language, 'ne')
+
+    def test_invalid_language_is_rejected_on_profile_update(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.patch(
+            self.profile_url,
+            {'preferred_language': 'Nepali'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.preferred_language, 'en')
+
+    def test_changing_language_does_not_require_email_verification(self):
+        self.client.force_authenticate(user=self.user)
+
+        self.client.patch(
+            self.profile_url,
+            {'preferred_language': 'ne'},
+            format='json',
+        )
+
+        self.user.refresh_from_db()
+        self.assertIsNotNone(self.user.email_verified_at)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_login_response_includes_language(self):
+        self.user.preferred_language = 'ne'
+        self.user.save(update_fields=['preferred_language'])
+
+        csrf_token = self.client.get(reverse('csrf-token')).data['csrfToken']
+
+        response = self.client.post(
+            reverse('login'),
+            {
+                'login': 'languageuser01',
+                'password': 'StrongTestPass!2026',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['user']['preferred_language'], 'ne')

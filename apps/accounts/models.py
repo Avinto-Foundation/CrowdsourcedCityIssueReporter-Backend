@@ -45,6 +45,11 @@ class UserManager(DjangoUserManager):
 
 
 class User(AbstractUser):
+    LANGUAGE_CHOICES = [
+        ('en', 'English'),
+        ('ne', 'Nepali'),
+    ]
+
     role = models.ForeignKey(
         Role,
         on_delete=models.PROTECT,
@@ -69,6 +74,11 @@ class User(AbstractUser):
     phone_number = models.CharField(max_length=20, blank=True)
     profile_picture = models.URLField(blank=True)
     email_verified_at = models.DateTimeField(null=True, blank=True)
+    preferred_language = models.CharField(
+        max_length=2,
+        choices=LANGUAGE_CHOICES,
+        default='en'
+    )
 
     objects = UserManager()
 
