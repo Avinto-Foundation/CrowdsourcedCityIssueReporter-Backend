@@ -455,7 +455,7 @@ class IssueCreationTests(APITestCase):
         response = self.client.get(reverse("issue-list"))
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["results"][0]["vote_count"], 1)
+        self.assertEqual(response.data["results"][0]["upvote_count"], 1)
 
     def create_issues_with_votes(self, count):
         voter = User.objects.create_user(
@@ -505,7 +505,7 @@ class IssueCreationTests(APITestCase):
         query_count, response = self.count_issue_list_queries()
 
         for public_issue in response.data["results"]:
-            self.assertEqual(public_issue["vote_count"], 2)
+            self.assertEqual(public_issue["upvote_count"], 2)
 
     def test_most_upvoted_sort_uses_vote_counts(self):
         self.create_issues_with_votes(1)
@@ -528,9 +528,9 @@ class IssueCreationTests(APITestCase):
         results = response.data["results"]
 
         self.assertEqual(results[0]["id"], popular_issue.id)
-        self.assertEqual(results[0]["vote_count"], 2)
+        self.assertEqual(results[0]["upvote_count"], 2)
         self.assertEqual(results[1]["id"], quiet_issue.id)
-        self.assertEqual(results[1]["vote_count"], 0)
+        self.assertEqual(results[1]["upvote_count"], 0)
 
     def test_issue_vote_count_is_zero_by_default(self):
         issue = Issue.objects.create(
@@ -548,7 +548,7 @@ class IssueCreationTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["vote_count"], 0)
+        self.assertEqual(response.data["upvote_count"], 0)
 
     # Issue map API tests
 
@@ -5121,7 +5121,7 @@ class MyIssuesTests(APITestCase):
             self.following_url
         ).data["results"][0]
 
-        self.assertEqual(followed_issue["vote_count"], 2)
+        self.assertEqual(followed_issue["upvote_count"], 2)
 
     def test_unfollowed_issue_is_removed_from_followed_list(self):
         issue = self.create_issue(self.other_user, "Followed issue")
@@ -7542,3 +7542,181 @@ class IssueCommentModerationTests(APITestCase):
 
         self.assertEqual(vote.status_code, status.HTTP_201_CREATED)
         self.assertEqual(comment.status_code, status.HTTP_201_CREATED)
+
+
+class IssueDownvoteTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+
+        district = District.objects.create(district_name="Test District")
+        municipality = Municipality.objects.create(
+            district=district,
+            municipality_name="Test Municipality",
+        )
+        self.ward = Ward.objects.create(municipality=municipality, ward_number=1)
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        def create_user(username):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username.title(),
+                role=registered_role,
+            )
+
+        self.reporter = create_user("votereporter")
+        self.voter = create_user("voter")
+        self.second_voter = create_user("voter2")
+        self.third_voter = create_user("voter3")
+
+        self.issue = self.create_issue("Pothole on Main Road")
+        self.vote_url = reverse("issue-vote", args=[self.issue.id])
+        self.unvote_url = reverse("issue-unvote", args=[self.issue.id])
+        self.detail_url = reverse("issue-detail", args=[self.issue.id])
+
+    def create_issue(self, title):
+        return Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title=title,
+            description="Test description",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+    def vote(self, user, data=None):
+        self.client.force_authenticate(user=user)
+        return self.client.post(self.vote_url, data or {}, format="json")
+
+    def test_vote_without_type_is_an_upvote(self):
+        response = self.vote(self.voter)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["vote_type"], "Up")
+        self.assertEqual(response.data["upvote_count"], 1)
+        self.assertEqual(response.data["downvote_count"], 0)
+        self.assertEqual(
+            IssueVote.objects.get(issue=self.issue, user=self.voter).vote_type,
+            "Up",
+        )
+
+    def test_user_can_downvote(self):
+        response = self.vote(self.voter, {"vote_type": "Down"})
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["detail"], "Issue downvoted successfully.")
+        self.assertEqual(response.data["upvote_count"], 0)
+        self.assertEqual(response.data["downvote_count"], 1)
+
+    def test_repeating_same_vote_is_rejected(self):
+        self.vote(self.voter, {"vote_type": "Down"})
+
+        response = self.vote(self.voter, {"vote_type": "Down"})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("already downvoted", response.data["detail"])
+        self.assertEqual(IssueVote.objects.count(), 1)
+
+    def test_user_can_switch_between_upvote_and_downvote(self):
+        self.vote(self.voter, {"vote_type": "Up"})
+
+        to_down = self.vote(self.voter, {"vote_type": "Down"})
+
+        self.assertEqual(to_down.status_code, status.HTTP_200_OK)
+        self.assertEqual(to_down.data["upvote_count"], 0)
+        self.assertEqual(to_down.data["downvote_count"], 1)
+
+        to_up = self.vote(self.voter, {"vote_type": "Up"})
+
+        self.assertEqual(to_up.status_code, status.HTTP_200_OK)
+        self.assertEqual(to_up.data["upvote_count"], 1)
+        self.assertEqual(IssueVote.objects.count(), 1)
+
+    def test_user_can_remove_downvote(self):
+        self.vote(self.voter, {"vote_type": "Down"})
+
+        response = self.client.delete(self.unvote_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(IssueVote.objects.exists())
+
+    def test_invalid_vote_type_is_rejected(self):
+        response = self.vote(self.voter, {"vote_type": "Sideways"})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("vote_type", response.data)
+        self.assertFalse(IssueVote.objects.exists())
+
+    def test_issue_responses_show_separate_counts(self):
+        self.vote(self.voter, {"vote_type": "Up"})
+        self.vote(self.second_voter, {"vote_type": "Up"})
+        self.vote(self.third_voter, {"vote_type": "Down"})
+
+        self.client.force_authenticate(user=None)
+
+        detail = self.client.get(self.detail_url)
+        listed = self.client.get(reverse("issue-list")).data["results"][0]
+
+        for data in [detail.data, listed]:
+            self.assertEqual(data["upvote_count"], 2)
+            self.assertEqual(data["downvote_count"], 1)
+            self.assertNotIn("vote_count", data)
+
+    def test_detail_shows_requesting_users_vote(self):
+        self.vote(self.voter, {"vote_type": "Down"})
+
+        self.client.force_authenticate(user=self.voter)
+        voted = self.client.get(self.detail_url)
+
+        self.client.force_authenticate(user=self.second_voter)
+        not_voted = self.client.get(self.detail_url)
+
+        self.client.force_authenticate(user=None)
+        guest = self.client.get(self.detail_url)
+
+        self.assertEqual(voted.data["user_vote"], "Down")
+        self.assertIsNone(not_voted.data["user_vote"])
+        self.assertIsNone(guest.data["user_vote"])
+
+    def test_most_upvoted_sort_ignores_downvotes(self):
+        downvoted_issue = self.create_issue("Downvoted issue")
+
+        IssueVote.objects.create(issue=self.issue, user=self.voter)
+        for user in [self.voter, self.second_voter, self.third_voter]:
+            IssueVote.objects.create(
+                issue=downvoted_issue,
+                user=user,
+                vote_type="Down",
+            )
+
+        response = self.client.get(
+            reverse("issue-list"),
+            {"sort": "most_upvoted"},
+        )
+
+        self.assertEqual(response.data["results"][0]["id"], self.issue.id)
+        self.assertEqual(response.data["results"][1]["id"], downvoted_issue.id)
+
+    def test_guest_cannot_vote(self):
+        self.client.force_authenticate(user=None)
+
+        response = self.client.post(
+            self.vote_url,
+            {"vote_type": "Down"},
+            format="json",
+        )
+
+        self.assertIn(
+            response.status_code,
+            [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
+        )

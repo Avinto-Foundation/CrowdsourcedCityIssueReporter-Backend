@@ -28,15 +28,28 @@ ALLOWED_IMAGE_CONTENT_TYPES = [
 ]
 
 
-def get_vote_count(issue):
-    # List and detail querysets annotate vote_count in the main query.
+def get_vote_counts(issue):
+    # List and detail querysets annotate both counts in the main query.
     # Fall back to counting for single issues that were not annotated.
-    annotated_count = getattr(issue, 'vote_count', None)
+    upvote_count = getattr(issue, 'upvote_count', None)
+    downvote_count = getattr(issue, 'downvote_count', None)
 
-    if annotated_count is not None:
-        return annotated_count
+    if upvote_count is None or downvote_count is None:
+        upvote_count = issue.votes.filter(vote_type='Up').count()
+        downvote_count = issue.votes.filter(vote_type='Down').count()
 
-    return issue.votes.count()
+    return upvote_count, downvote_count
+
+
+class VoteCountsMixin(serializers.Serializer):
+    upvote_count = serializers.SerializerMethodField()
+    downvote_count = serializers.SerializerMethodField()
+
+    def get_upvote_count(self, obj):
+        return get_vote_counts(obj)[0]
+
+    def get_downvote_count(self, obj):
+        return get_vote_counts(obj)[1]
 
 
 def get_category_details(issue):
@@ -47,8 +60,7 @@ def get_category_details(issue):
     }
 
 
-class IssueSerializer(serializers.ModelSerializer):
-    vote_count = serializers.SerializerMethodField()
+class IssueSerializer(VoteCountsMixin, serializers.ModelSerializer):
 
     ward_details = WardSerializer(
         source='ward',
@@ -72,7 +84,8 @@ class IssueSerializer(serializers.ModelSerializer):
             'status',
             'priority',
             'is_hidden',
-            'vote_count',
+            'upvote_count',
+            'downvote_count',
             'created_at',
             'updated_at',
         ]
@@ -83,14 +96,12 @@ class IssueSerializer(serializers.ModelSerializer):
             'priority',
             'is_hidden',
             'updated_at',
-            'vote_count',
+            'upvote_count',
+            'downvote_count',
         ]
 
     def get_category_details(self, obj):
         return get_category_details(obj)
-
-    def get_vote_count(self, obj):
-        return get_vote_count(obj)
 
     def validate_category(self, value):
         if not value.is_active:
@@ -100,8 +111,7 @@ class IssueSerializer(serializers.ModelSerializer):
         return value
 
 
-class PublicIssueSerializer(serializers.ModelSerializer):
-    vote_count = serializers.SerializerMethodField()
+class PublicIssueSerializer(VoteCountsMixin, serializers.ModelSerializer):
 
     latitude = serializers.SerializerMethodField()
     longitude = serializers.SerializerMethodField()
@@ -127,16 +137,14 @@ class PublicIssueSerializer(serializers.ModelSerializer):
             'longitude',
             'status',
             'priority',
-            'vote_count',
+            'upvote_count',
+            'downvote_count',
             'created_at',
             'updated_at',
         ]
 
     def get_category_details(self, obj):
         return get_category_details(obj)
-
-    def get_vote_count(self, obj):
-        return get_vote_count(obj)
 
     def get_latitude(self, obj):
         return round(float(obj.latitude), PUBLIC_COORDINATE_DECIMALS)
@@ -375,6 +383,33 @@ def get_user_summary(user):
         'full_name': user.full_name,
         'role': user.role.role_name,
     }
+
+
+class PublicIssueDetailSerializer(PublicIssueSerializer):
+    """
+    Public issue details plus the requesting user's own vote, if any.
+    """
+    user_vote = serializers.SerializerMethodField()
+
+    class Meta(PublicIssueSerializer.Meta):
+        fields = PublicIssueSerializer.Meta.fields + ['user_vote']
+
+    def get_user_vote(self, obj):
+        request = self.context.get('request')
+
+        if request is None or not request.user.is_authenticated:
+            return None
+
+        return obj.votes.filter(
+            user=request.user
+        ).values_list('vote_type', flat=True).first()
+
+
+class IssueVoteSerializer(serializers.Serializer):
+    vote_type = serializers.ChoiceField(
+        choices=['Up', 'Down'],
+        default='Up'
+    )
 
 
 class AdminIssueSerializer(IssueSerializer):

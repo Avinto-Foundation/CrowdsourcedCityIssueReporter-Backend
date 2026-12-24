@@ -183,8 +183,8 @@ All routes are under `/api/`. "Public" means no login is needed.
 | POST | `<id>/images/` | Reporter / assigned staff / admins | Upload a JPEG, PNG or WebP image (`image_type` = `Reporter` or `Progress`; max 3 each, 5 MB) |
 | GET | `images/<id>/` | Public | Image file |
 | DELETE | `images/<id>/delete/` | Reporter | Delete own reporter image while editable |
-| POST | `<id>/vote/` | Registered User | Upvote |
-| DELETE | `<id>/unvote/` | Registered User | Remove upvote |
+| POST | `<id>/vote/` | Registered User | Vote (`vote_type`: `Up` (default) or `Down`); sending the other type switches the vote |
+| DELETE | `<id>/unvote/` | Registered User | Remove your vote |
 | GET | `<id>/comments/` | Public | List comments |
 | POST | `<id>/comments/` | Registered User | Add a comment |
 | GET, PUT, PATCH, DELETE | `comments/<id>/` | Comment author | Manage own comment |
@@ -225,7 +225,7 @@ These are tracked in the project's backend requirements audit:
 
 ## Project Status (24 December 2026)
 
-- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, voting, comments, flags and flag moderation (hidden issues are removed from public lists, the map and the public detail page, and accept no new votes, comments, flags or follows), comment moderation, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards.
+- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, upvotes and downvotes, comments, flags and flag moderation (hidden issues are removed from public lists, the map and the public detail page, and accept no new votes, comments, flags or follows), comment moderation, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards.
 - **Not started:** heatmap data, API documentation.
 
 See the project's requirements baseline document for the item-by-item status.

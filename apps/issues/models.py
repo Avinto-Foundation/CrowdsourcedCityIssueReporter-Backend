@@ -78,6 +78,11 @@ class Issue(models.Model):
 
 
 class IssueVote(models.Model):
+    VOTE_TYPE_CHOICES = [
+        ('Up', 'Up'),
+        ('Down', 'Down'),
+    ]
+
     issue = models.ForeignKey(
         Issue,
         on_delete=models.CASCADE,
@@ -87,6 +92,11 @@ class IssueVote(models.Model):
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name='issue_votes'
+    )
+    vote_type = models.CharField(
+        max_length=4,
+        choices=VOTE_TYPE_CHOICES,
+        default='Up'
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -99,7 +109,7 @@ class IssueVote(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.user} voted for {self.issue}"
+        return f"{self.user} voted {self.vote_type} on {self.issue}"
 
 
 class IssueComment(models.Model):
