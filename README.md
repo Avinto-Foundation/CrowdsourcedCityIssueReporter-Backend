@@ -213,13 +213,13 @@ All routes are under `/api/`. "Public" means no login is needed.
 | PATCH | `notifications/<id>/read/` | Logged in | Mark a notification as read |
 | PATCH | `<id>/assign/` | District Admin (own district), Superadmin | Assign or reassign to active Municipality Staff of the issue's municipality (`assigned_to` required; not allowed once Resolved or Closed) |
 | PATCH | `<id>/priority/` | District Admin (own district), Superadmin | Change priority (`priority`, optional `remarks`); recorded in history and notified |
-| GET | `<id>/status-history/` | Public | Status timeline, oldest first; responsible staff and admins also see who made each change and remarks |
+| GET | `<id>/status-history/` | Public | Status timeline, oldest first; each entry has an `entry_type` (`Status Change` or `Reopen Rejected`); responsible staff and admins also see who made each change and remarks |
 | GET | `<id>/assignment-history/` | District Admin (own district), Superadmin, Municipality Staff (own municipality) | Every assignment and reassignment, oldest first |
 | PATCH | `<id>/status/` | Assigned Municipality Staff | Assigned → In Progress → Resolved |
 | PATCH | `<id>/admin-status/` | District Admin (own district), Superadmin | Submitted → Under Review, or Resolved → Closed once the 7-day reopening period has ended with no pending request |
 | POST | `<id>/reopen/` | Reporter | Request reopening within 7 days of resolution |
 | GET | `reopen-requests/` | District Admin (own district), Superadmin | List reopening requests for review, newest first; filter with `status` (Pending, Approved, Rejected) |
-| PATCH | `reopen-requests/<id>/review/` | District Admin (own district), Superadmin | Approve or reject a reopening request |
+| PATCH | `reopen-requests/<id>/review/` | District Admin (own district), Superadmin | Approve or reject a reopening request. Approval returns the issue to Under Review; both decisions are recorded in the status history (a rejection as a `Reopen Rejected` entry that leaves the issue Resolved) |
 | POST | `<id>/feedback/` | Reporter | Rate (1–5) and comment on a resolved issue |
 | GET | `dashboard/?period=all\|week\|month\|custom` | Staff and admins (scoped) | Dashboard statistics (`start_date`, `end_date` for `custom`); includes `resolution` (resolution rate, average/fastest/slowest resolution hours, open issue ages, longest waiting issues, by category and municipality) |
 

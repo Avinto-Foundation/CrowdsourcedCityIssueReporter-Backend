@@ -1715,7 +1715,8 @@ class IssueAdminStatusUpdateView(APIView):
 
         resolution_history = IssueStatusHistory.objects.filter(
             issue=issue,
-            new_status='Resolved'
+            new_status='Resolved',
+            entry_type=IssueStatusHistory.STATUS_CHANGE,
         ).order_by('-created_at').first()
 
         if resolution_history is None:
@@ -1773,7 +1774,8 @@ class IssueReopenRequestCreateView(APIView):
 
             resolution_history = IssueStatusHistory.objects.filter(
                 issue=issue,
-                new_status='Resolved'
+                new_status='Resolved',
+                entry_type=IssueStatusHistory.STATUS_CHANGE,
             ).order_by('-created_at').first()
 
             if resolution_history is None:
@@ -1929,7 +1931,7 @@ class IssueReopenRequestReviewView(APIView):
                     previous_status=previous_status,
                     new_status='Under Review',
                     changed_by=request.user,
-                    remarks=f"Issue reopened. {review_remarks}"
+                    remarks=f"Issue reopened. {review_remarks}".strip()
                 )
 
                 # The requester receives the decision notification below.
@@ -1938,6 +1940,18 @@ class IssueReopenRequestReviewView(APIView):
                     previous_status,
                     request.user,
                     exclude=[reopen_request.user],
+                )
+
+            else:
+                IssueStatusHistory.objects.create(
+                    issue=issue,
+                    previous_status=issue.status,
+                    new_status=issue.status,
+                    changed_by=request.user,
+                    entry_type=IssueStatusHistory.REOPEN_REJECTED,
+                    remarks=(
+                        f"Reopening request rejected. {review_remarks}"
+                    ).strip()
                 )
 
             IssueNotification.objects.create(
@@ -2022,6 +2036,7 @@ def build_resolution_stats(issues):
     latest_resolution = IssueStatusHistory.objects.filter(
         issue=models.OuterRef('pk'),
         new_status='Resolved',
+        entry_type=IssueStatusHistory.STATUS_CHANGE,
     ).order_by('-created_at').values('created_at')[:1]
 
     timed_issues = issues.filter(

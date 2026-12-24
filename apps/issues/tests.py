@@ -15,6 +15,7 @@ from rest_framework.test import APITestCase
 from apps.accounts.models import Role, User
 from apps.categories.models import Category
 from apps.geography.models import District, Municipality, Ward
+from apps.issues.views import build_resolution_stats
 from apps.issues.models import (
     Issue,
     IssueImage,
@@ -3114,6 +3115,135 @@ class IssueReopeningAndFeedbackTests(APITestCase):
             f"Your reopening request for issue #{self.issue.id} has been approved."
         )
         self.assertFalse(notification.is_read)
+
+    def review_reopen_request(self, reopen_request, decision, remarks=""):
+        self.client.force_authenticate(user=self.district_admin)
+
+        return self.client.patch(
+            reverse(
+                "issue-reopen-request-review",
+                kwargs={"pk": reopen_request.id}
+            ),
+            {"status": decision, "review_remarks": remarks},
+            format="json"
+        )
+
+    def move_resolution_back(self, days):
+        IssueStatusHistory.objects.filter(
+            pk=self.resolution_history.pk
+        ).update(created_at=timezone.now() - timedelta(days=days))
+
+    def test_rejection_is_recorded_in_status_history(self):
+        reopen_request = self.create_reopen_request()
+
+        response = self.review_reopen_request(
+            reopen_request,
+            "Rejected",
+            "The issue has already been resolved.",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        entry = IssueStatusHistory.objects.filter(
+            issue=self.issue
+        ).latest("created_at")
+
+        self.assertEqual(entry.entry_type, "Reopen Rejected")
+        self.assertEqual(entry.previous_status, "Resolved")
+        self.assertEqual(entry.new_status, "Resolved")
+        self.assertEqual(entry.changed_by, self.district_admin)
+        self.assertEqual(
+            entry.remarks,
+            "Reopening request rejected. The issue has already been resolved.",
+        )
+
+        self.issue.refresh_from_db()
+        self.assertEqual(self.issue.status, "Resolved")
+
+    def test_rejection_without_remarks_has_no_trailing_space(self):
+        reopen_request = self.create_reopen_request()
+
+        self.review_reopen_request(reopen_request, "Rejected")
+
+        entry = IssueStatusHistory.objects.filter(
+            issue=self.issue
+        ).latest("created_at")
+
+        self.assertEqual(entry.remarks, "Reopening request rejected.")
+
+    def test_approval_is_recorded_as_status_change(self):
+        reopen_request = self.create_reopen_request()
+
+        self.review_reopen_request(reopen_request, "Approved")
+
+        entry = IssueStatusHistory.objects.filter(
+            issue=self.issue
+        ).latest("created_at")
+
+        self.assertEqual(entry.entry_type, "Status Change")
+        self.assertEqual(entry.new_status, "Under Review")
+        self.assertEqual(entry.remarks, "Issue reopened.")
+
+    def test_public_status_history_shows_rejection_without_reviewer(self):
+        reopen_request = self.create_reopen_request()
+        self.review_reopen_request(reopen_request, "Rejected", "Fixed.")
+
+        self.client.force_authenticate(user=None)
+        response = self.client.get(
+            reverse("issue-status-history", kwargs={"pk": self.issue.id})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        entries = response.data
+        self.assertEqual(
+            [entry["entry_type"] for entry in entries],
+            ["Status Change", "Reopen Rejected"],
+        )
+        self.assertNotIn("changed_by", entries[-1])
+        self.assertNotIn("remarks", entries[-1])
+
+    def test_rejection_does_not_restart_reopen_window(self):
+        self.move_resolution_back(days=8)
+        reopen_request = self.create_reopen_request()
+        self.review_reopen_request(reopen_request, "Rejected")
+
+        self.client.force_authenticate(user=self.reporter)
+        response = self.client.post(
+            self.reopen_url,
+            {"reason": "Still broken."},
+            format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_issue_can_be_closed_after_window_when_request_was_rejected(self):
+        self.move_resolution_back(days=8)
+        reopen_request = self.create_reopen_request()
+        self.review_reopen_request(reopen_request, "Rejected")
+
+        self.client.force_authenticate(user=self.superadmin)
+        response = self.client.patch(
+            reverse("issue-admin-status-update", kwargs={"pk": self.issue.id}),
+            {"status": "Closed"},
+            format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_rejection_does_not_change_resolution_time(self):
+        now = timezone.now()
+        Issue.objects.filter(pk=self.issue.pk).update(
+            created_at=now - timedelta(days=3)
+        )
+        self.move_resolution_back(days=1)
+
+        reopen_request = self.create_reopen_request()
+        self.review_reopen_request(reopen_request, "Rejected")
+
+        stats = build_resolution_stats(Issue.objects.filter(pk=self.issue.pk))
+
+        self.assertEqual(stats["average_resolution_hours"], 48.0)
 
     def test_district_admin_can_reject_reopening_request(self):
         reopen_request = self.create_reopen_request()

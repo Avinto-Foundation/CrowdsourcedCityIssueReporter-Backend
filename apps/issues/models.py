@@ -249,6 +249,15 @@ class IssueNotification(models.Model):
 
 
 class IssueStatusHistory(models.Model):
+    # A rejected reopening request leaves the issue Resolved, so it is
+    # recorded as its own entry type rather than as a status change.
+    STATUS_CHANGE = 'Status Change'
+    REOPEN_REJECTED = 'Reopen Rejected'
+    ENTRY_TYPE_CHOICES = [
+        (STATUS_CHANGE, STATUS_CHANGE),
+        (REOPEN_REJECTED, REOPEN_REJECTED),
+    ]
+
     issue = models.ForeignKey(
         Issue,
         on_delete=models.CASCADE,
@@ -266,6 +275,11 @@ class IssueStatusHistory(models.Model):
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
         related_name='issue_status_changes'
+    )
+    entry_type = models.CharField(
+        max_length=20,
+        choices=ENTRY_TYPE_CHOICES,
+        default=STATUS_CHANGE
     )
     remarks = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
