@@ -4217,6 +4217,130 @@ class IssueImageUploadTests(APITestCase):
             "image/png"
         )
 
+    def get_test_image_in_format(self, image_format, file_name, content_type):
+        image_buffer = BytesIO()
+
+        image = Image.new(
+            "RGB",
+            (100, 100),
+            color="blue"
+        )
+
+        image.save(image_buffer, format=image_format)
+
+        return SimpleUploadedFile(
+            file_name,
+            image_buffer.getvalue(),
+            content_type=content_type
+        )
+
+    def test_jpeg_and_webp_images_are_accepted(self):
+        self.client.force_authenticate(user=self.user)
+
+        for image_format, file_name, content_type in [
+            ("JPEG", "test.jpg", "image/jpeg"),
+            ("WEBP", "test.webp", "image/webp"),
+        ]:
+            response = self.client.post(
+                self.url,
+                {
+                    "image": self.get_test_image_in_format(
+                        image_format,
+                        file_name,
+                        content_type
+                    ),
+                    "image_type": "Reporter",
+                },
+                format="multipart"
+            )
+
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_201_CREATED
+            )
+            self.assertEqual(response.data["content_type"], content_type)
+
+    def test_unsupported_image_format_is_rejected(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": self.get_test_image_in_format(
+                    "GIF",
+                    "test.gif",
+                    "image/gif"
+                ),
+                "image_type": "Reporter",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+        self.assertEqual(IssueImage.objects.count(), 0)
+
+    def test_image_content_type_is_detected_from_file(self):
+        self.client.force_authenticate(user=self.user)
+
+        image_buffer = BytesIO()
+        Image.new("RGB", (100, 100), color="red").save(
+            image_buffer,
+            format="PNG"
+        )
+
+        mislabelled_image = SimpleUploadedFile(
+            "test.png",
+            image_buffer.getvalue(),
+            content_type="text/html"
+        )
+
+        response = self.client.post(
+            self.url,
+            {
+                "image": mislabelled_image,
+                "image_type": "Reporter",
+            },
+            format="multipart"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED
+        )
+
+        image = IssueImage.objects.get(issue=self.issue)
+        self.assertEqual(image.content_type, "image/png")
+
+    def test_stored_image_with_unsupported_type_is_served_as_download(self):
+        image = IssueImage.objects.create(
+            issue=self.issue,
+            uploaded_by=self.user,
+            image_data=b"<html>not an image</html>",
+            file_name="legacy.html",
+            content_type="text/html",
+            image_type="Reporter"
+        )
+
+        response = self.client.get(
+            reverse(
+                "issue-image-detail",
+                kwargs={"pk": image.id}
+            )
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK
+        )
+        self.assertEqual(
+            response["Content-Type"],
+            "application/octet-stream"
+        )
+        self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+
     def test_image_larger_than_five_mb_is_rejected(self):
         image_buffer = BytesIO()
 
