@@ -2356,19 +2356,21 @@ class IssueImageListCreateView(generics.ListCreateAPIView):
         return [IsAuthenticated()]
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return IssueImage.objects.none()
+
+        issue = get_viewable_issue(self.kwargs['pk'], self.request.user)
+
         return IssueImage.objects.filter(
-            issue_id=self.kwargs['pk']
+            issue=issue
         ).order_by('uploaded_at')
 
     def perform_create(self, serializer):
-        try:
-            issue = Issue.objects.select_related(
-                'ward__municipality__district',
-                'assigned_to',
-                'user'
-            ).get(pk=self.kwargs['pk'])
-        except Issue.DoesNotExist:
-            raise NotFound("Issue not found.")
+        # Hidden issues accept no new photos.
+        issue = get_issue_for_interaction(
+            self.kwargs['pk'],
+            self.request.user,
+        )
 
         user = self.request.user
         role_name = user.role.role_name if user.role else None
@@ -2436,8 +2438,17 @@ class IssueImageDetailView(APIView):
     @extend_schema(responses={(200, "image/*"): OpenApiTypes.BINARY})
     def get(self, request, pk):
         try:
-            image = IssueImage.objects.get(pk=pk)
+            image = IssueImage.objects.select_related(
+                'issue__ward__municipality'
+            ).get(pk=pk)
         except IssueImage.DoesNotExist:
+            raise NotFound("Image not found.")
+
+        # Photos of hidden issues are often the reason they were hidden.
+        if image.issue.is_hidden and not can_view_hidden_issue(
+            request.user,
+            image.issue,
+        ):
             raise NotFound("Image not found.")
 
         # Images stored before the format allowlist are served as
