@@ -511,8 +511,8 @@ class IssueCreationTests(APITestCase):
 
         map_issue = response.data["results"][0]
 
-        self.assertEqual(map_issue["latitude"], 27.717)
-        self.assertEqual(map_issue["longitude"], 85.324)
+        self.assertEqual(map_issue["latitude"], 27.72)
+        self.assertEqual(map_issue["longitude"], 85.32)
 
         self.assertEqual(
             map_issue["category"]["name_en"],
@@ -531,6 +531,30 @@ class IssueCreationTests(APITestCase):
 
         self.assertEqual(str(issue.latitude), "27.717200")
         self.assertEqual(str(issue.longitude), "85.324000")
+
+    def test_issue_map_uses_same_public_precision_as_list_and_detail(self):
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Broken streetlight",
+            description="Streetlight is not working.",
+            latitude=27.712345,
+            longitude=85.316789,
+        )
+
+        map_response = self.client.get(reverse("issue-map"))
+        list_response = self.client.get(reverse("issue-list"))
+        detail_response = self.client.get(
+            reverse("issue-detail", args=[issue.id])
+        )
+
+        map_issue = map_response.data["results"][0]
+        list_issue = list_response.data["results"][0]
+
+        for public_issue in [map_issue, list_issue, detail_response.data]:
+            self.assertEqual(public_issue["latitude"], 27.71)
+            self.assertEqual(public_issue["longitude"], 85.32)
 
     def test_issue_map_can_filter_by_category(self):
         Issue.objects.create(

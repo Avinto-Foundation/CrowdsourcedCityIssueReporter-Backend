@@ -13,6 +13,10 @@ from .models import (
     IssueFeedback,
 )
 
+# Public responses show approximate locations only (about 1 km).
+# Exact coordinates remain stored in the database.
+PUBLIC_COORDINATE_DECIMALS = 2
+
 class IssueSerializer(serializers.ModelSerializer):
     vote_count = serializers.IntegerField(
         source='votes.count',
@@ -86,10 +90,10 @@ class PublicIssueSerializer(serializers.ModelSerializer):
         ]
 
     def get_latitude(self, obj):
-        return round(float(obj.latitude), 2)
+        return round(float(obj.latitude), PUBLIC_COORDINATE_DECIMALS)
 
     def get_longitude(self, obj):
-        return round(float(obj.longitude), 2)
+        return round(float(obj.longitude), PUBLIC_COORDINATE_DECIMALS)
 
 
 
@@ -119,10 +123,10 @@ class IssueMapSerializer(serializers.ModelSerializer):
         }
 
     def get_latitude(self, obj):
-        return round(float(obj.latitude), 3)
+        return round(float(obj.latitude), PUBLIC_COORDINATE_DECIMALS)
 
     def get_longitude(self, obj):
-        return round(float(obj.longitude), 3)
+        return round(float(obj.longitude), PUBLIC_COORDINATE_DECIMALS)
 
 class IssueAssignmentSerializer(serializers.ModelSerializer):
     class Meta:
