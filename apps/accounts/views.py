@@ -21,6 +21,14 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    extend_schema,
+    inline_serializer,
+)
+from rest_framework import serializers
+
 from apps.accounts.models import User
 from apps.accounts.serializers import (
     RegistrationSerializer,
@@ -45,10 +53,18 @@ from apps.accounts.password_reset import (
 )
 
 
+# Shared API documentation response for endpoints that return a message.
+MESSAGE_RESPONSE = inline_serializer(
+    "MessageResponse",
+    fields={"message": serializers.CharField()},
+)
+
+
 # --------------------------------------------------
 # REGISTRATION
 # --------------------------------------------------
 
+@extend_schema(request=RegistrationSerializer, responses={201: OpenApiTypes.OBJECT})
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -93,6 +109,10 @@ def register(request):
 # EMAIL VERIFICATION
 # --------------------------------------------------
 
+@extend_schema(
+    parameters=[OpenApiParameter("token", str, required=True)],
+    responses=MESSAGE_RESPONSE,
+)
 @api_view(['GET'])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -136,6 +156,12 @@ def verify_email(request):
 # RESEND VERIFICATION EMAIL
 # --------------------------------------------------
 
+@extend_schema(
+    request=inline_serializer("ResendVerificationRequest", fields={
+        "email": serializers.EmailField(),
+    }),
+    responses=MESSAGE_RESPONSE,
+)
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -178,6 +204,7 @@ def resend_verification_email(request):
 # PASSWORD RESET REQUEST
 # --------------------------------------------------
 
+@extend_schema(request=PasswordResetRequestSerializer, responses=MESSAGE_RESPONSE)
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -210,6 +237,7 @@ def password_reset_request(request):
 # PASSWORD RESET CONFIRM
 # --------------------------------------------------
 
+@extend_schema(request=PasswordResetConfirmSerializer, responses=MESSAGE_RESPONSE)
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -243,6 +271,11 @@ def password_reset_confirm(request):
 # LOGIN
 # --------------------------------------------------
 
+@extend_schema(
+    request=LoginSerializer,
+    responses=OpenApiTypes.OBJECT,
+    description="Sets HTTP-only access_token and refresh_token cookies.",
+)
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -318,6 +351,10 @@ def login(request):
 # CSRF TOKEN
 # --------------------------------------------------
 
+@extend_schema(responses=inline_serializer(
+    "CsrfTokenResponse",
+    fields={"csrfToken": serializers.CharField()},
+))
 @api_view(['GET'])
 @permission_classes([AllowAny])
 @ensure_csrf_cookie
@@ -332,6 +369,11 @@ def csrf_token(request):
 # --------------------------------------------------
 
 
+@extend_schema(
+    request=None,
+    responses=MESSAGE_RESPONSE,
+    description="Uses the refresh_token cookie and sets new cookies.",
+)
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -421,6 +463,11 @@ def refresh_token(request):
 # LOGOUT
 # --------------------------------------------------
 
+@extend_schema(
+    request=None,
+    responses=MESSAGE_RESPONSE,
+    description="Blacklists the refresh token and clears the cookies.",
+)
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([AllowAny])

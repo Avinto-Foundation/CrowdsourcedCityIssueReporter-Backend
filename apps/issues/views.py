@@ -75,6 +75,14 @@ from .notifications import (
     notify_new_comment,
 )
 
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    extend_schema,
+    inline_serializer,
+)
+from rest_framework import serializers
+
 from .permissions import (
     IsRegisteredUser,
     IsDistrictAdminOrSuperadmin,
@@ -104,6 +112,15 @@ class IssueCreateView(generics.CreateAPIView):
 class IssueDuplicateCheckView(APIView):
     permission_classes = [IsRegisteredUser]
 
+    @extend_schema(
+        request=inline_serializer("DuplicateCheckRequest", fields={
+            "category": serializers.IntegerField(),
+            "latitude": serializers.FloatField(),
+            "longitude": serializers.FloatField(),
+        }),
+        responses=OpenApiTypes.OBJECT,
+        description="Find existing issues of the same category nearby.",
+    )
     def post(self, request):
         category_id = request.data.get("category")
         latitude = request.data.get("latitude")
@@ -471,6 +488,23 @@ class IssueHeatmapView(APIView):
     """
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("precision", int, description="Decimal places, 1-3 (default 2)."),
+            OpenApiParameter("category", int),
+            OpenApiParameter("status", str),
+            OpenApiParameter("district", int),
+            OpenApiParameter("municipality", int),
+            OpenApiParameter("ward", int),
+            OpenApiParameter("date_from", OpenApiTypes.DATE),
+            OpenApiParameter("date_to", OpenApiTypes.DATE),
+            OpenApiParameter("min_lat", float),
+            OpenApiParameter("max_lat", float),
+            OpenApiParameter("min_lng", float),
+            OpenApiParameter("max_lng", float),
+        ],
+        responses=OpenApiTypes.OBJECT,
+    )
     def get(self, request):
         precision_value = request.query_params.get(
             'precision',
@@ -639,6 +673,10 @@ def get_issue_for_interaction(pk, user):
 class IssueVoteView(APIView):
     permission_classes = [IsRegisteredUser]
 
+    @extend_schema(
+        request=IssueVoteSerializer,
+        responses=OpenApiTypes.OBJECT,
+    )
     def post(self, request, pk):
         serializer = IssueVoteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -683,6 +721,7 @@ class IssueVoteView(APIView):
 class IssueRemoveVoteView(APIView):
     permission_classes = [IsRegisteredUser]
 
+    @extend_schema(request=None, responses=inline_serializer("DetailResponse", fields={"detail": serializers.CharField()}))
     def delete(self, request, pk):
         try:
             vote = IssueVote.objects.get(
@@ -748,6 +787,10 @@ class IssueCommentDetailView(generics.RetrieveUpdateDestroyAPIView):
 class IssueCommentRemoveView(APIView):
     permission_classes = [IsDistrictAdminOrSuperadmin]
 
+    @extend_schema(
+        request=IssueCommentRemovalSerializer,
+        responses=OpenApiTypes.OBJECT,
+    )
     def post(self, request, pk):
         serializer = IssueCommentRemovalSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -886,6 +929,10 @@ class IssueNotificationMarkAsReadView(generics.UpdateAPIView):
 class IssueNotificationUnreadCountView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=inline_serializer(
+        "UnreadCountResponse",
+        fields={"unread_count": serializers.IntegerField()},
+    ))
     def get(self, request):
         unread_count = IssueNotification.objects.filter(
             recipient=request.user,
@@ -898,6 +945,10 @@ class IssueNotificationUnreadCountView(APIView):
 class IssueNotificationMarkAllAsReadView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(request=None, responses=inline_serializer(
+        "MarkAllReadResponse",
+        fields={"marked_as_read": serializers.IntegerField()},
+    ))
     def patch(self, request):
         updated_count = IssueNotification.objects.filter(
             recipient=request.user,
@@ -910,6 +961,10 @@ class IssueNotificationMarkAllAsReadView(APIView):
 class IssueAssignmentView(APIView):
     permission_classes = [IsDistrictAdminOrSuperadmin]
 
+    @extend_schema(
+        request=IssueAssignmentSerializer,
+        responses=IssueAssignmentSerializer,
+    )
     def patch(self, request, pk):
         with transaction.atomic():
             try:
@@ -988,6 +1043,10 @@ class IssueAssignmentView(APIView):
 class IssuePriorityUpdateView(APIView):
     permission_classes = [IsDistrictAdminOrSuperadmin]
 
+    @extend_schema(
+        request=IssuePriorityUpdateSerializer,
+        responses=IssuePriorityHistorySerializer,
+    )
     def patch(self, request, pk):
         serializer = IssuePriorityUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -1276,6 +1335,10 @@ class AdminIssueFlagListView(generics.ListAPIView):
 class IssueFlagReviewView(APIView):
     permission_classes = [IsDistrictAdminOrSuperadmin]
 
+    @extend_schema(
+        request=IssueFlagReviewSerializer,
+        responses=AdminIssueFlagSerializer,
+    )
     def patch(self, request, pk):
         serializer = IssueFlagReviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -1339,6 +1402,13 @@ class IssueFlagReviewView(APIView):
 class IssueVisibilityView(APIView):
     permission_classes = [IsDistrictAdminOrSuperadmin]
 
+    @extend_schema(
+        request=IssueVisibilitySerializer,
+        responses=inline_serializer("VisibilityResponse", fields={
+            "id": serializers.IntegerField(),
+            "is_hidden": serializers.BooleanField(),
+        }),
+    )
     def patch(self, request, pk):
         serializer = IssueVisibilitySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -1388,6 +1458,9 @@ class IssueStatusHistoryView(generics.ListAPIView):
         return self._issue
 
     def get_serializer_class(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return PublicIssueStatusHistorySerializer
+
         # Everyone can follow an issue's progress, but who made each
         # change and internal remarks are only shown to responsible staff.
         if is_responsible_for_issue(self.request.user, self.get_issue()):
@@ -1446,6 +1519,13 @@ class IssueStatusUpdateView(APIView):
         'In Progress': ['Resolved'],
     }
 
+    @extend_schema(
+        request=inline_serializer("StaffStatusUpdateRequest", fields={
+            "status": serializers.ChoiceField(choices=["In Progress", "Resolved"]),
+            "remarks": serializers.CharField(required=False),
+        }),
+        responses=IssueStatusHistorySerializer,
+    )
     def patch(self, request, pk):
         with transaction.atomic():
             try:
@@ -1530,6 +1610,13 @@ class IssueAdminStatusUpdateView(APIView):
         'Resolved': ['Closed'],
     }
 
+    @extend_schema(
+        request=inline_serializer("AdminStatusUpdateRequest", fields={
+            "status": serializers.ChoiceField(choices=["Under Review", "Closed"]),
+            "remarks": serializers.CharField(required=False),
+        }),
+        responses=IssueStatusHistorySerializer,
+    )
     def patch(self, request, pk):
         new_status = request.data.get('status')
         remarks = request.data.get('remarks', '')
@@ -1643,6 +1730,10 @@ class IssueAdminStatusUpdateView(APIView):
 class IssueReopenRequestCreateView(APIView):
     permission_classes = [IsRegisteredUser]
 
+    @extend_schema(
+        request=IssueReopenRequestSerializer,
+        responses=IssueReopenRequestSerializer,
+    )
     def post(self, request, pk):
         with transaction.atomic():
             try:
@@ -1731,6 +1822,13 @@ class IssueReopenRequestCreateView(APIView):
 class IssueReopenRequestReviewView(APIView):
     permission_classes = [IsDistrictAdminOrSuperadmin]
 
+    @extend_schema(
+        request=inline_serializer("ReopenReviewRequest", fields={
+            "status": serializers.ChoiceField(choices=["Approved", "Rejected"]),
+            "review_remarks": serializers.CharField(required=False),
+        }),
+        responses=IssueReopenRequestSerializer,
+    )
     def patch(self, request, pk):
         decision = request.data.get('status')
         review_remarks = request.data.get('review_remarks', '')
@@ -2026,6 +2124,14 @@ def build_resolution_stats(issues):
 class IssueDashboardView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("period", str, enum=["all", "week", "month", "custom"]),
+            OpenApiParameter("start_date", OpenApiTypes.DATE),
+            OpenApiParameter("end_date", OpenApiTypes.DATE),
+        ],
+        responses=OpenApiTypes.OBJECT,
+    )
     def get(self, request):
         from datetime import date
         from apps.issues.models import IssueFeedback
@@ -2270,6 +2376,7 @@ class IssueImageListCreateView(generics.ListCreateAPIView):
 class IssueImageDetailView(APIView):
     permission_classes = [AllowAny]
 
+    @extend_schema(responses={(200, "image/*"): OpenApiTypes.BINARY})
     def get(self, request, pk):
         try:
             image = IssueImage.objects.get(pk=pk)

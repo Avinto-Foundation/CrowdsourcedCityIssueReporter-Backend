@@ -13,6 +13,7 @@ The full requirements and their implementation status are kept in the project's 
 - PostgreSQL (psycopg 3)
 - Pillow (image uploads)
 - django-cors-headers
+- drf-spectacular (OpenAPI schema and Swagger UI)
 - python-dotenv
 
 ## Project Structure
@@ -127,6 +128,15 @@ The tests need a PostgreSQL user that is allowed to create a test database.
 
 ## API Endpoints
 
+Interactive documentation for every endpoint is available while the server is running:
+
+- Swagger UI: `http://127.0.0.1:8000/api/docs/`
+- OpenAPI schema: `http://127.0.0.1:8000/api/schema/`
+
+To use authenticated endpoints from Swagger UI, log in first through `POST /api/auth/login/` so the browser holds the cookies. Swagger UI loads its scripts from a CDN, so the page needs internet access.
+
+The tables below summarise the endpoints.
+
 All routes are under `/api/`. "Public" means no login is needed.
 
 ### Accounts — `/api/auth/`
@@ -225,7 +235,6 @@ These are tracked in the project's backend requirements audit:
 
 ## Project Status (24 December 2026)
 
-- **Built:** accounts and role-based access, saved language preference (English or Nepali), email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting (limited to the Kathmandu Valley), images, duplicate detection, search, filters and sorting, map data, heatmap data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, upvotes and downvotes, comments, flags and flag moderation (hidden issues are removed from public lists, the map and the public detail page, and accept no new votes, comments, flags or follows), comment moderation, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards with resolution statistics.
-- **Not started:** API documentation.
+- **Built:** accounts and role-based access, saved language preference (English or Nepali), email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting (limited to the Kathmandu Valley), images, duplicate detection, search, filters and sorting, map data, heatmap data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, upvotes and downvotes, comments, flags and flag moderation (hidden issues are removed from public lists, the map and the public detail page, and accept no new votes, comments, flags or follows), comment moderation, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards with resolution statistics, interactive API documentation.
 
 See the project's requirements baseline document for the item-by-item status.

@@ -56,10 +56,10 @@ class VoteCountsMixin(serializers.Serializer):
     upvote_count = serializers.SerializerMethodField()
     downvote_count = serializers.SerializerMethodField()
 
-    def get_upvote_count(self, obj):
+    def get_upvote_count(self, obj) -> int:
         return get_vote_counts(obj)[0]
 
-    def get_downvote_count(self, obj):
+    def get_downvote_count(self, obj) -> int:
         return get_vote_counts(obj)[1]
 
 
@@ -111,7 +111,7 @@ class IssueSerializer(VoteCountsMixin, serializers.ModelSerializer):
             'downvote_count',
         ]
 
-    def get_category_details(self, obj):
+    def get_category_details(self, obj) -> dict:
         return get_category_details(obj)
 
     def validate_category(self, value):
@@ -178,13 +178,13 @@ class PublicIssueSerializer(VoteCountsMixin, serializers.ModelSerializer):
             'updated_at',
         ]
 
-    def get_category_details(self, obj):
+    def get_category_details(self, obj) -> dict:
         return get_category_details(obj)
 
-    def get_latitude(self, obj):
+    def get_latitude(self, obj) -> float:
         return round(float(obj.latitude), PUBLIC_COORDINATE_DECIMALS)
 
-    def get_longitude(self, obj):
+    def get_longitude(self, obj) -> float:
         return round(float(obj.longitude), PUBLIC_COORDINATE_DECIMALS)
 
 
@@ -207,17 +207,17 @@ class IssueMapSerializer(serializers.ModelSerializer):
             'created_at',
         ]
 
-    def get_category(self, obj):
+    def get_category(self, obj) -> dict:
         return {
             'id': obj.category.id,
             'name_en': obj.category.category_name_en,
             'name_ne': obj.category.category_name_ne,
         }
 
-    def get_latitude(self, obj):
+    def get_latitude(self, obj) -> float:
         return round(float(obj.latitude), PUBLIC_COORDINATE_DECIMALS)
 
-    def get_longitude(self, obj):
+    def get_longitude(self, obj) -> float:
         return round(float(obj.longitude), PUBLIC_COORDINATE_DECIMALS)
 
 class IssueAssignmentSerializer(serializers.ModelSerializer):
@@ -386,7 +386,7 @@ class InternalIssueStatusHistorySerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_changed_by(self, obj):
+    def get_changed_by(self, obj) -> dict | None:
         return get_user_summary(obj.changed_by)
 
 
@@ -429,7 +429,7 @@ class PublicIssueDetailSerializer(PublicIssueSerializer):
     class Meta(PublicIssueSerializer.Meta):
         fields = PublicIssueSerializer.Meta.fields + ['user_vote']
 
-    def get_user_vote(self, obj):
+    def get_user_vote(self, obj) -> str | None:
         request = self.context.get('request')
 
         if request is None or not request.user.is_authenticated:
@@ -463,14 +463,14 @@ class AdminIssueSerializer(IssueSerializer):
         ]
         read_only_fields = fields
 
-    def get_reporter(self, obj):
+    def get_reporter(self, obj) -> dict:
         return {
             'id': obj.user.id,
             'full_name': obj.user.full_name,
             'email': obj.user.email,
         }
 
-    def get_assigned_to_details(self, obj):
+    def get_assigned_to_details(self, obj) -> dict | None:
         return get_user_summary(obj.assigned_to)
 
 
@@ -495,7 +495,7 @@ class AdminIssueFlagSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_issue(self, obj):
+    def get_issue(self, obj) -> dict:
         return {
             'id': obj.issue.id,
             'title': obj.issue.title,
@@ -503,10 +503,10 @@ class AdminIssueFlagSerializer(serializers.ModelSerializer):
             'is_hidden': obj.issue.is_hidden,
         }
 
-    def get_flagged_by(self, obj):
+    def get_flagged_by(self, obj) -> dict | None:
         return get_user_summary(obj.user)
 
-    def get_reviewed_by(self, obj):
+    def get_reviewed_by(self, obj) -> dict | None:
         return get_user_summary(obj.reviewed_by)
 
 
@@ -545,13 +545,13 @@ class IssueAssignmentHistorySerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_previous_assignee(self, obj):
+    def get_previous_assignee(self, obj) -> dict | None:
         return get_user_summary(obj.previous_assignee)
 
-    def get_new_assignee(self, obj):
+    def get_new_assignee(self, obj) -> dict | None:
         return get_user_summary(obj.new_assignee)
 
-    def get_assigned_by(self, obj):
+    def get_assigned_by(self, obj) -> dict | None:
         return get_user_summary(obj.assigned_by)
 
 
