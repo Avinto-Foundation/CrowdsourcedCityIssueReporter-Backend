@@ -350,6 +350,7 @@ class IssueStatusHistorySerializer(serializers.ModelSerializer):
             'issue',
             'previous_status',
             'new_status',
+            'entry_type',
             'changed_by',
             'remarks',
             'created_at',
@@ -364,6 +365,7 @@ class PublicIssueStatusHistorySerializer(serializers.ModelSerializer):
             'id',
             'previous_status',
             'new_status',
+            'entry_type',
             'created_at',
         ]
         read_only_fields = fields
@@ -378,6 +380,7 @@ class InternalIssueStatusHistorySerializer(serializers.ModelSerializer):
             'id',
             'previous_status',
             'new_status',
+            'entry_type',
             'changed_by',
             'remarks',
             'created_at',
