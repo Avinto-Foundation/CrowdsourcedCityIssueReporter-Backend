@@ -29,6 +29,7 @@ from .models import (
     IssueSubscription,
     IssueNotification,
     IssueStatusHistory,
+    IssueAssignmentHistory,
     IssueReopenRequest,
     IssueFeedback,
 )
@@ -45,6 +46,7 @@ from .serializers import (
     IssueSubscriptionSerializer,
     IssueNotificationSerializer,
     IssueStatusHistorySerializer,
+    IssueAssignmentHistorySerializer,
     IssueReopenRequestSerializer,
     IssueFeedbackSerializer,
 )
@@ -689,6 +691,13 @@ class IssueAssignmentView(APIView):
             serializer.save()
 
             if issue.assigned_to_id != previous_assignee_id:
+                IssueAssignmentHistory.objects.create(
+                    issue=issue,
+                    previous_assignee_id=previous_assignee_id,
+                    new_assignee=issue.assigned_to,
+                    assigned_by=request.user,
+                )
+
                 notify_issue_assigned(issue, request.user)
 
             if issue.status in ['Submitted', 'Under Review']:
@@ -715,6 +724,58 @@ class IssueAssignmentView(APIView):
             serializer.data,
             status=status.HTTP_200_OK
         )
+
+
+class IssueAssignmentHistoryView(generics.ListAPIView):
+    serializer_class = IssueAssignmentHistorySerializer
+    permission_classes = [IsAuthenticated]
+    pagination_class = None
+
+    def get_issue(self):
+        try:
+            return Issue.objects.select_related(
+                'ward__municipality'
+            ).get(pk=self.kwargs['pk'])
+        except Issue.DoesNotExist:
+            raise NotFound("Issue not found.")
+
+    def check_issue_access(self, issue):
+        # Staff identities are not public, so only administrators and
+        # staff responsible for the issue's area can view assignments.
+        user = self.request.user
+        role_name = user.role.role_name
+
+        if role_name == 'Superadmin':
+            return
+
+        if (
+            role_name == 'District Admin'
+            and user.district_id == issue.ward.municipality.district_id
+        ):
+            return
+
+        if (
+            role_name == 'Municipality Staff'
+            and user.municipality_id == issue.ward.municipality_id
+        ):
+            return
+
+        raise PermissionDenied(
+            "You do not have permission to view this issue's "
+            "assignment history."
+        )
+
+    def get_queryset(self):
+        issue = self.get_issue()
+        self.check_issue_access(issue)
+
+        return IssueAssignmentHistory.objects.filter(
+            issue=issue
+        ).select_related(
+            'previous_assignee__role',
+            'new_assignee__role',
+            'assigned_by__role',
+        ).order_by('created_at', 'id')
 
 
 class IssueStatusUpdateView(APIView):

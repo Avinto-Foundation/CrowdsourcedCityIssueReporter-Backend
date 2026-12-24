@@ -23,6 +23,7 @@ from apps.issues.models import (
     IssueSubscription,
     IssueNotification,
     IssueStatusHistory,
+    IssueAssignmentHistory,
 )
 
 
@@ -5467,3 +5468,202 @@ class IssueNotificationTriggerTests(APITestCase):
                 response.status_code,
                 [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
             )
+
+
+class IssueAssignmentHistoryTests(APITestCase):
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+        staff_role = Role.objects.get(role_name="Municipality Staff")
+        admin_role = Role.objects.get(role_name="District Admin")
+        superadmin_role = Role.objects.get(role_name="Superadmin")
+
+        self.district = District.objects.create(district_name="Test District")
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Test Municipality",
+        )
+        self.ward = Ward.objects.create(
+            municipality=self.municipality,
+            ward_number=1,
+        )
+
+        self.other_district = District.objects.create(
+            district_name="Other District"
+        )
+        self.other_municipality = Municipality.objects.create(
+            district=self.other_district,
+            municipality_name="Other Municipality",
+        )
+
+        self.category = Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads",
+            description_ne="क्षतिग्रस्त सडक",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username.title(),
+                role=role,
+                **extra,
+            )
+
+        self.reporter = create_user("historyreporter", registered_role)
+        self.staff = create_user(
+            "historystaff",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.second_staff = create_user(
+            "historystaff2",
+            staff_role,
+            municipality=self.municipality,
+            district=self.district,
+        )
+        self.other_staff = create_user(
+            "otherstaff",
+            staff_role,
+            municipality=self.other_municipality,
+            district=self.other_district,
+        )
+        self.district_admin = create_user(
+            "historyadmin",
+            admin_role,
+            district=self.district,
+        )
+        self.other_district_admin = create_user(
+            "otheradmin",
+            admin_role,
+            district=self.other_district,
+        )
+        self.superadmin = create_user("historysuper", superadmin_role)
+
+        self.issue = Issue.objects.create(
+            user=self.reporter,
+            category=self.category,
+            ward=self.ward,
+            title="Pothole on Main Road",
+            description="There is a large pothole.",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+
+        self.history_url = reverse(
+            "issue-assignment-history",
+            args=[self.issue.id],
+        )
+
+    def assign(self, staff, assigned_by=None):
+        self.client.force_authenticate(user=assigned_by or self.district_admin)
+
+        return self.client.patch(
+            reverse("issue-assign", args=[self.issue.id]),
+            {"assigned_to": staff.id},
+            format="json",
+        )
+
+    def test_first_assignment_is_recorded(self):
+        self.assign(self.staff)
+
+        history = IssueAssignmentHistory.objects.get(issue=self.issue)
+
+        self.assertIsNone(history.previous_assignee)
+        self.assertEqual(history.new_assignee, self.staff)
+        self.assertEqual(history.assigned_by, self.district_admin)
+
+    def test_reassignment_records_previous_and_new_assignee(self):
+        self.assign(self.staff)
+        self.assign(self.second_staff, assigned_by=self.superadmin)
+
+        latest = IssueAssignmentHistory.objects.filter(
+            issue=self.issue
+        ).order_by("-id").first()
+
+        self.assertEqual(IssueAssignmentHistory.objects.count(), 2)
+        self.assertEqual(latest.previous_assignee, self.staff)
+        self.assertEqual(latest.new_assignee, self.second_staff)
+        self.assertEqual(latest.assigned_by, self.superadmin)
+
+    def test_assigning_same_staff_again_is_not_recorded(self):
+        self.assign(self.staff)
+        self.assign(self.staff)
+
+        self.assertEqual(IssueAssignmentHistory.objects.count(), 1)
+
+    def test_failed_assignment_is_not_recorded(self):
+        response = self.assign(self.other_staff)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(IssueAssignmentHistory.objects.count(), 0)
+
+    def test_district_admin_can_view_history_oldest_first(self):
+        self.assign(self.staff)
+        self.assign(self.second_staff)
+
+        self.client.force_authenticate(user=self.district_admin)
+        response = self.client.get(self.history_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 2)
+
+        first, second = response.data
+
+        self.assertIsNone(first["previous_assignee"])
+        self.assertEqual(first["new_assignee"]["id"], self.staff.id)
+        self.assertEqual(second["previous_assignee"]["id"], self.staff.id)
+        self.assertEqual(second["new_assignee"]["id"], self.second_staff.id)
+        self.assertEqual(
+            second["assigned_by"],
+            {
+                "id": self.district_admin.id,
+                "full_name": self.district_admin.full_name,
+                "role": "District Admin",
+            },
+        )
+
+    def test_superadmin_and_municipality_staff_can_view_history(self):
+        self.assign(self.staff)
+
+        for user in [self.superadmin, self.second_staff]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.history_url)
+
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(len(response.data), 1)
+
+    def test_users_outside_issue_area_cannot_view_history(self):
+        self.assign(self.staff)
+
+        for user in [self.other_district_admin, self.other_staff]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.history_url)
+
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_registered_user_and_guest_cannot_view_history(self):
+        self.client.force_authenticate(user=self.reporter)
+        response = self.client.get(self.history_url)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=None)
+        response = self.client.get(self.history_url)
+        self.assertIn(
+            response.status_code,
+            [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
+        )
+
+    def test_history_for_nonexistent_issue_returns_404(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.get(
+            reverse("issue-assignment-history", args=[99999])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
