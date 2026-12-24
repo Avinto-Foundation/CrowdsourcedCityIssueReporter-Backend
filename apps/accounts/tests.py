@@ -1,6 +1,10 @@
+import os
+from unittest import mock
+
 from django.urls import reverse
 from django.utils import timezone
 from django.core import mail
+from django.core.management import call_command
 
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -316,6 +320,78 @@ class EmailVerificationTests(APITestCase):
         response = self.client.get(reverse('issue-list'))
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+
+class SuperadminSetupTests(APITestCase):
+
+    def test_create_superuser_assigns_superadmin_role(self):
+        user = User.objects.create_superuser(
+            username='setupadmin01',
+            email='setupadmin01@example.com',
+            password='StrongTestPass!2026',
+            full_name='Setup Admin',
+        )
+
+        self.assertEqual(user.role.role_name, 'Superadmin')
+        self.assertTrue(user.is_superuser)
+        self.assertTrue(user.is_staff)
+        self.assertIsNotNone(user.email_verified_at)
+
+    def test_create_superuser_keeps_explicit_role(self):
+        role = Role.objects.get(role_name='District Admin')
+
+        user = User.objects.create_superuser(
+            username='setupadmin02',
+            email='setupadmin02@example.com',
+            password='StrongTestPass!2026',
+            full_name='Setup Admin',
+            role=role,
+        )
+
+        self.assertEqual(user.role.role_name, 'District Admin')
+
+    def test_createsuperuser_command_creates_verified_superadmin(self):
+        with mock.patch.dict(
+            os.environ,
+            {'DJANGO_SUPERUSER_PASSWORD': 'StrongTestPass!2026'},
+        ):
+            call_command(
+                'createsuperuser',
+                interactive=False,
+                username='setupadmin03',
+                email='setupadmin03@example.com',
+                full_name='Setup Admin',
+                verbosity=0,
+            )
+
+        user = User.objects.get(username='setupadmin03')
+
+        self.assertEqual(user.role.role_name, 'Superadmin')
+        self.assertIsNotNone(user.email_verified_at)
+        self.assertTrue(user.check_password('StrongTestPass!2026'))
+
+    def test_superadmin_can_login_after_setup(self):
+        User.objects.create_superuser(
+            username='setupadmin04',
+            email='setupadmin04@example.com',
+            password='StrongTestPass!2026',
+            full_name='Setup Admin',
+        )
+
+        csrf_response = self.client.get(reverse('csrf-token'))
+
+        response = self.client.post(
+            reverse('login'),
+            {
+                'login': 'setupadmin04@example.com',
+                'password': 'StrongTestPass!2026',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=csrf_response.data['csrfToken'],
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['user']['role'], 'Superadmin')
 
 
 class TokenLifecycleTests(APITestCase):
