@@ -288,6 +288,37 @@ class IssueStatusHistorySerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class PublicIssueStatusHistorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IssueStatusHistory
+        fields = [
+            'id',
+            'previous_status',
+            'new_status',
+            'created_at',
+        ]
+        read_only_fields = fields
+
+
+class InternalIssueStatusHistorySerializer(serializers.ModelSerializer):
+    changed_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = IssueStatusHistory
+        fields = [
+            'id',
+            'previous_status',
+            'new_status',
+            'changed_by',
+            'remarks',
+            'created_at',
+        ]
+        read_only_fields = fields
+
+    def get_changed_by(self, obj):
+        return get_user_summary(obj.changed_by)
+
+
 class IssuePriorityUpdateSerializer(serializers.Serializer):
     priority = serializers.ChoiceField(choices=Issue.PRIORITY_CHOICES)
     remarks = serializers.CharField(required=False, allow_blank=True)
