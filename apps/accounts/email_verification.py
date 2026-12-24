@@ -1,9 +1,9 @@
 import logging
 from smtplib import SMTPException
+from urllib.parse import urlencode
 
 from django.core import signing
 from django.core.mail import send_mail
-from django.urls import reverse
 from django.utils import timezone
 from django.conf import settings
 from rest_framework import status
@@ -68,19 +68,23 @@ def verify_email_token(token):
     return user
 
 
-def send_verification_email(user, request):
+def build_verification_url(user):
+    """
+    Build the frontend link that verifies the user's email address.
+
+    The link opens the frontend's verify-email page, which sends the token
+    to the API, so the user sees a page rather than a raw API response.
+    """
+    query = urlencode({'token': generate_verification_token(user)})
+
+    return f'{settings.FRONTEND_URL}/verify-email?{query}'
+
+
+def send_verification_email(user):
     """
     Send an email containing the verification link.
     """
-    token = generate_verification_token(user)
-
-    verification_path = reverse('verify-email')
-
-    verification_url = request.build_absolute_uri(
-        verification_path
-    )
-
-    verification_url = f'{verification_url}?token={token}'
+    verification_url = build_verification_url(user)
 
     subject = 'Verify your Civic Valley account'
 

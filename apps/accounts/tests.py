@@ -191,6 +191,29 @@ class EmailVerificationTests(APITestCase):
         self.user.refresh_from_db()
         self.assertIsNotNone(self.user.email_verified_at)
 
+    @override_settings(FRONTEND_URL='http://frontend.test')
+    def test_verification_email_links_to_the_frontend_page(self):
+        self.client.post(
+            reverse('resend-verification-email'),
+            {'email': self.user.email},
+            format='json',
+        )
+
+        self.assertEqual(len(mail.outbox), 1)
+        link = re.search(r'http\S+', mail.outbox[0].body).group(0)
+        parsed = urlparse(link)
+        self.assertEqual(
+            f'{parsed.scheme}://{parsed.netloc}{parsed.path}',
+            'http://frontend.test/verify-email',
+        )
+
+        # The token in the link is the one the API accepts.
+        token = parse_qs(parsed.query)['token'][0]
+        response = self.client.get(reverse('verify-email'), {'token': token})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertIsNotNone(self.user.email_verified_at)
+
     def test_verified_user_can_login_after_verification(self):
         token = generate_verification_token(self.user)
         self.client.get(reverse('verify-email'), {'token': token})

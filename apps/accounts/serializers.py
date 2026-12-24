@@ -159,10 +159,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
         user = super().update(instance, validated_data)
 
         if email_changed:
-            send_verification_email(
-                user,
-                self.context['request'],
-            )
+            send_verification_email(user)
 
         return user
 

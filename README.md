@@ -143,6 +143,7 @@ The tests need a PostgreSQL user that is allowed to create a test database.
 - CORS allows `http://localhost:5173` and `http://127.0.0.1:5173` (Vite default).
 - Users with an unverified email are treated as guests. They can browse, but cannot log in or perform account actions.
 - Emails are printed to the console in development (`EMAIL_BACKEND` is the console backend).
+- Verification emails link to `FRONTEND_URL/verify-email?token=…`. The frontend page sends the token to `GET /api/auth/verify-email/?token=…`; the link expires after 24 hours.
 - Password reset emails link to `FRONTEND_URL/reset-password?uid=…&token=…`. The frontend page should send `uid` and `token` with the new password to `POST /api/auth/password-reset/confirm/`.
 
 ## API Endpoints
