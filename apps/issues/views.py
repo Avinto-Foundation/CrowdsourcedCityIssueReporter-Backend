@@ -2053,6 +2053,83 @@ class IssueFeedbackCreateView(generics.CreateAPIView):
 
 
 LONGEST_WAITING_LIMIT = 5
+MOST_AFFECTED_LIMIT = 5
+
+
+def build_most_affected_areas(issues):
+    """
+    Wards and municipalities with the most issues, ranked by total issues,
+    then open issues, then name.
+    """
+    counts = {
+        'total_issues': Count('id'),
+        'open_issues': Count(
+            'id',
+            filter=models.Q(status__in=Issue.OPEN_STATUSES),
+        ),
+    }
+
+    wards = (
+        issues.values(
+            'ward_id',
+            'ward__ward_number',
+            'ward__municipality__municipality_name',
+            'ward__municipality__district__district_name',
+        )
+        .annotate(**counts)
+        .order_by(
+            '-total_issues',
+            '-open_issues',
+            'ward__municipality__municipality_name',
+            'ward__ward_number',
+        )[:MOST_AFFECTED_LIMIT]
+    )
+
+    municipalities = (
+        issues.values(
+            'ward__municipality_id',
+            'ward__municipality__municipality_name',
+            'ward__municipality__district__district_name',
+        )
+        .annotate(**counts)
+        .order_by(
+            '-total_issues',
+            '-open_issues',
+            'ward__municipality__municipality_name',
+        )[:MOST_AFFECTED_LIMIT]
+    )
+
+    return {
+        'wards': [
+            {
+                'ward_id': row['ward_id'],
+                'ward_number': row['ward__ward_number'],
+                'municipality_name': (
+                    row['ward__municipality__municipality_name']
+                ),
+                'district_name': (
+                    row['ward__municipality__district__district_name']
+                ),
+                'total_issues': row['total_issues'],
+                'open_issues': row['open_issues'],
+            }
+            for row in wards
+        ],
+        'municipalities': [
+            {
+                'municipality_id': row['ward__municipality_id'],
+                'municipality_name': (
+                    row['ward__municipality__municipality_name']
+                ),
+                'district_name': (
+                    row['ward__municipality__district__district_name']
+                ),
+                'total_issues': row['total_issues'],
+                'open_issues': row['open_issues'],
+            }
+            for row in municipalities
+        ],
+    }
 
 
 def duration_to_hours(duration):
@@ -2333,6 +2410,7 @@ class IssueDashboardView(APIView):
             "district_counts": district_counts,
             "municipality_counts": municipality_counts,
             "ward_counts": ward_counts,
+            "most_affected_areas": build_most_affected_areas(issues),
             "resolution": build_resolution_stats(issues),
             "feedback": {
                 "total_feedback": feedback_stats["total_feedback"],
