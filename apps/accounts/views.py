@@ -1,4 +1,5 @@
 
+from django.db import transaction
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie
 
@@ -33,6 +34,7 @@ from apps.accounts.serializers import (
     PasswordResetConfirmSerializer,
 )
 from apps.accounts.email_verification import (
+    EmailDeliveryFailed,
     send_verification_email,
     verify_email_token,
     mark_email_verified,
@@ -54,9 +56,11 @@ def register(request):
     serializer = RegistrationSerializer(data=request.data)
 
     if serializer.is_valid():
-        user = serializer.save()
-
-        send_verification_email(user, request)
+        # If the verification email cannot be sent, the account is not
+        # created, so the user can simply register again.
+        with transaction.atomic():
+            user = serializer.save()
+            send_verification_email(user, request)
 
         return Response(
             {
@@ -152,7 +156,12 @@ def resend_verification_email(request):
     # Use a generic response to avoid revealing whether
     # an email address belongs to an account.
     if user and user.email_verified_at is None:
-        send_verification_email(user, request)
+        try:
+            send_verification_email(user, request)
+        except EmailDeliveryFailed:
+            # Keep the generic response so the failure does not reveal
+            # whether an unverified account exists. The error is logged.
+            pass
 
     return Response(
         {
@@ -448,6 +457,11 @@ class UserProfileView(generics.RetrieveUpdateAPIView):
     def get_object(self):
         return self.request.user
 
+    def perform_update(self, serializer):
+        # An email change is undone if its verification email fails.
+        with transaction.atomic():
+            serializer.save()
+
 
 # --------------------------------------------------
 # CHANGE PASSWORD
@@ -550,9 +564,9 @@ class StaffAccountCreationView(generics.CreateAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        user = serializer.save()
-
-        send_verification_email(user, request)
+        with transaction.atomic():
+            user = serializer.save()
+            send_verification_email(user, request)
 
         return Response(
             {

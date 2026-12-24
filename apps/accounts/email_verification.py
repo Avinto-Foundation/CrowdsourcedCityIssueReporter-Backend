@@ -1,13 +1,29 @@
 
+import logging
+from smtplib import SMTPException
+
 from django.core import signing
 from django.core.mail import send_mail
 from django.urls import reverse
 from django.utils import timezone
 from django.conf import settings
+from rest_framework import status
+from rest_framework.exceptions import APIException
 
 
 EMAIL_VERIFICATION_SALT = 'accounts.email-verification'
 EMAIL_VERIFICATION_MAX_AGE = 60 * 60 * 24  # 24 hours
+
+logger = logging.getLogger(__name__)
+
+
+class EmailDeliveryFailed(APIException):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = (
+        'We could not send the verification email. '
+        'Please try again later.'
+    )
+    default_code = 'email_delivery_failed'
 
 
 def generate_verification_token(user):
@@ -78,17 +94,21 @@ def send_verification_email(user, request):
         'If you did not create this account, you can ignore this email.'
     )
 
-    send_mail(
-        subject=subject,
-        message=message,
-        from_email=getattr(
-            settings,
-            'DEFAULT_FROM_EMAIL',
-            None,
-        ),
-        recipient_list=[user.email],
-        fail_silently=False,
-    )
+    try:
+        send_mail(
+            subject=subject,
+            message=message,
+            from_email=getattr(
+                settings,
+                'DEFAULT_FROM_EMAIL',
+                None,
+            ),
+            recipient_list=[user.email],
+            fail_silently=False,
+        )
+    except (SMTPException, OSError) as error:
+        logger.exception('Verification email could not be sent.')
+        raise EmailDeliveryFailed() from error
 
 
 def mark_email_verified(user):
