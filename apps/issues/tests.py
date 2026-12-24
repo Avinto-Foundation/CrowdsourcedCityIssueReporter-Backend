@@ -6437,6 +6437,33 @@ class IssueStatusHistoryViewTests(APITestCase):
         self.assertEqual(len(response.data), 3)
         self.assertEqual(response.data[-1]["new_status"], "Resolved")
 
+    def test_hidden_issue_timeline_is_not_public(self):
+        Issue.objects.filter(pk=self.issue.pk).update(is_hidden=True)
+
+        for user in [None, self.other_staff, self.other_district_admin]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.url)
+
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_reporter_and_responsible_users_can_view_hidden_issue_timeline(self):
+        Issue.objects.filter(pk=self.issue.pk).update(is_hidden=True)
+
+        for user in [self.reporter, self.staff, self.district_admin,
+                     self.superadmin]:
+            self.client.force_authenticate(user=user)
+            response = self.client.get(self.url)
+
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(len(response.data), 2)
+
+    def test_missing_issue_timeline_returns_404(self):
+        response = self.client.get(
+            reverse("issue-status-history", args=[999999])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
     def test_issue_without_changes_has_empty_timeline(self):
         new_issue = Issue.objects.create(
             user=self.reporter,
