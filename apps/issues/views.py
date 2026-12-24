@@ -1894,6 +1894,135 @@ class IssueFeedbackCreateView(generics.CreateAPIView):
         )
 
 
+RESOLVED_STATUSES = ['Resolved', 'Closed']
+LONGEST_WAITING_LIMIT = 5
+
+
+def duration_to_hours(duration):
+    if duration is None:
+        return None
+
+    return round(duration.total_seconds() / 3600, 1)
+
+
+def build_resolution_stats(issues):
+    """
+    Resolution statistics for a dashboard's issues.
+
+    Resolution time runs from when the issue was reported to its most
+    recent change to Resolved. Resolved issues without a status history
+    record still count towards the resolution rate but not the times.
+    """
+    latest_resolution = IssueStatusHistory.objects.filter(
+        issue=models.OuterRef('pk'),
+        new_status='Resolved',
+    ).order_by('-created_at').values('created_at')[:1]
+
+    timed_issues = issues.filter(
+        status__in=RESOLVED_STATUSES
+    ).annotate(
+        resolved_at=models.Subquery(latest_resolution)
+    ).exclude(
+        resolved_at=None
+    ).annotate(
+        resolution_time=models.ExpressionWrapper(
+            models.F('resolved_at') - models.F('created_at'),
+            output_field=models.DurationField(),
+        )
+    )
+
+    resolved_filter = Q(status__in=RESOLVED_STATUSES)
+
+    totals = issues.aggregate(
+        total=Count('id'),
+        resolved=Count('id', filter=resolved_filter),
+    )
+
+    time_totals = timed_issues.aggregate(
+        average=Avg('resolution_time'),
+        fastest=models.Min('resolution_time'),
+        slowest=models.Max('resolution_time'),
+    )
+
+    open_issues = issues.exclude(status__in=RESOLVED_STATUSES)
+    now = timezone.now()
+
+    def breakdown(id_field, name_fields):
+        groups = {
+            row[id_field]: row
+            for row in issues.values(id_field, *name_fields).annotate(
+                total=Count('id'),
+                resolved=Count('id', filter=resolved_filter),
+            )
+        }
+
+        average_times = {
+            row[id_field]: row['average']
+            for row in timed_issues.values(id_field).annotate(
+                average=Avg('resolution_time')
+            )
+        }
+
+        results = []
+
+        for group_id, row in groups.items():
+            results.append({
+                'id': group_id,
+                **{name: row[name] for name in name_fields},
+                'total_issues': row['total'],
+                'resolved_issues': row['resolved'],
+                'resolution_rate': round(
+                    row['resolved'] / row['total'] * 100, 1
+                ),
+                'average_resolution_hours': duration_to_hours(
+                    average_times.get(group_id)
+                ),
+            })
+
+        return sorted(results, key=lambda item: item[name_fields[0]] or '')
+
+    longest_waiting = [
+        {
+            'id': issue.id,
+            'title': issue.title,
+            'status': issue.status,
+            'priority': issue.priority,
+            'days_open': (now - issue.created_at).days,
+        }
+        for issue in open_issues.order_by('created_at')[
+            :LONGEST_WAITING_LIMIT
+        ]
+    ]
+
+    return {
+        'resolved_issues': totals['resolved'],
+        'open_issues': totals['total'] - totals['resolved'],
+        'resolution_rate': (
+            round(totals['resolved'] / totals['total'] * 100, 1)
+            if totals['total'] else None
+        ),
+        'timed_resolutions': timed_issues.count(),
+        'average_resolution_hours': duration_to_hours(time_totals['average']),
+        'fastest_resolution_hours': duration_to_hours(time_totals['fastest']),
+        'slowest_resolution_hours': duration_to_hours(time_totals['slowest']),
+        'open_over_7_days': open_issues.filter(
+            created_at__lt=now - timedelta(days=7)
+        ).count(),
+        'open_over_30_days': open_issues.filter(
+            created_at__lt=now - timedelta(days=30)
+        ).count(),
+        'longest_waiting': longest_waiting,
+        'by_category': breakdown(
+            'category_id',
+            ['category__category_name_en', 'category__category_name_ne'],
+        ),
+        'by_municipality': breakdown(
+            'ward__municipality_id',
+            ['ward__municipality__municipality_name'],
+        ),
+    }
+
+
 class IssueDashboardView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -2041,6 +2170,7 @@ class IssueDashboardView(APIView):
             "district_counts": district_counts,
             "municipality_counts": municipality_counts,
             "ward_counts": ward_counts,
+            "resolution": build_resolution_stats(issues),
             "feedback": {
                 "total_feedback": feedback_stats["total_feedback"],
                 "rated_feedback": feedback_stats["rated_feedback"],

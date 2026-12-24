@@ -209,7 +209,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 | POST | `<id>/reopen/` | Reporter | Request reopening within 7 days of resolution |
 | PATCH | `reopen-requests/<id>/review/` | District Admin (own district), Superadmin | Approve or reject a reopening request |
 | POST | `<id>/feedback/` | Reporter | Rate (1–5) and comment on a resolved issue |
-| GET | `dashboard/?period=all\|week\|month\|custom` | Staff and admins (scoped) | Dashboard statistics (`start_date`, `end_date` for `custom`) |
+| GET | `dashboard/?period=all\|week\|month\|custom` | Staff and admins (scoped) | Dashboard statistics (`start_date`, `end_date` for `custom`); includes `resolution` (resolution rate, average/fastest/slowest resolution hours, open issue ages, longest waiting issues, by category and municipality) |
 
 ## Known Issues
 
@@ -226,7 +226,7 @@ These are tracked in the project's backend requirements audit:
 
 ## Project Status (24 December 2026)
 
-- **Built:** accounts and role-based access, saved language preference (English or Nepali), email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting (limited to the Kathmandu Valley), images, duplicate detection, search, filters and sorting, map data, heatmap data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, upvotes and downvotes, comments, flags and flag moderation (hidden issues are removed from public lists, the map and the public detail page, and accept no new votes, comments, flags or follows), comment moderation, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards.
+- **Built:** accounts and role-based access, saved language preference (English or Nepali), email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting (limited to the Kathmandu Valley), images, duplicate detection, search, filters and sorting, map data, heatmap data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, upvotes and downvotes, comments, flags and flag moderation (hidden issues are removed from public lists, the map and the public detail page, and accept no new votes, comments, flags or follows), comment moderation, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards with resolution statistics.
 - **Not started:** API documentation.
 
 See the project's requirements baseline document for the item-by-item status.
