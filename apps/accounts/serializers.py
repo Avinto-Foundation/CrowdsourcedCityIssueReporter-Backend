@@ -33,6 +33,7 @@ class RegistrationSerializer(serializers.ModelSerializer):
             'full_name',
             'email',
             'phone_number',
+            'preferred_language',
             'password',
             'password_confirm',
         ]
@@ -127,6 +128,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
             'email',
             'phone_number',
             'profile_picture',
+            'preferred_language',
         ]
         read_only_fields = ['id', 'username']
 

@@ -132,7 +132,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| POST | `register/` | Public | Register a resident account; sends a verification email |
+| POST | `register/` | Public | Register a resident account; sends a verification email; optional `preferred_language` (`en` default, or `ne`) |
 | GET | `verify-email/?token=…` | Public | Verify an email address |
 | POST | `resend-verification/` | Public | Resend the verification email |
 | POST | `password-reset/` | Public | Email a password reset link (valid for 1 hour, single use) |
@@ -141,7 +141,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 | GET | `csrf/` | Public | Get a CSRF token |
 | POST | `refresh/` | Cookie | Refresh the access token |
 | POST | `logout/` | Cookie | Log out and blacklist the refresh token |
-| GET, PUT, PATCH | `profile/` | Logged in | View or update own profile |
+| GET, PUT, PATCH | `profile/` | Logged in | View or update own profile; includes `preferred_language` (`en` or `ne`) |
 | POST | `change-password/` | Logged in | Change own password |
 | GET | `manage-users/` | Superadmin, District Admin | List users within scope |
 | PATCH | `manage-users/<id>/status/` | Superadmin, District Admin | Suspend or reactivate a user |
@@ -226,7 +226,7 @@ These are tracked in the project's backend requirements audit:
 
 ## Project Status (24 December 2026)
 
-- **Built:** accounts and role-based access, email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting (limited to the Kathmandu Valley), images, duplicate detection, search, filters and sorting, map data, heatmap data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, upvotes and downvotes, comments, flags and flag moderation (hidden issues are removed from public lists, the map and the public detail page, and accept no new votes, comments, flags or follows), comment moderation, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards.
+- **Built:** accounts and role-based access, saved language preference (English or Nepali), email verification, password reset, staff and user management, geography (with seed data and API), categories, issue reporting (limited to the Kathmandu Valley), images, duplicate detection, search, filters and sorting, map data, heatmap data, assignment, priority changes, closing issues, status history (public timeline), assignment history, priority history, reopening, feedback, upvotes and downvotes, comments, flags and flag moderation (hidden issues are removed from public lists, the map and the public detail page, and accept no new votes, comments, flags or follows), comment moderation, subscriptions, in-app notifications (submission, assignment, status changes, resolution, comments, reopening decisions), my issues and followed issues, admin and staff issue lists, dashboards.
 - **Not started:** API documentation.
 
 See the project's requirements baseline document for the item-by-item status.
