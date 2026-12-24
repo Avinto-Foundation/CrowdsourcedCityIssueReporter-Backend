@@ -941,6 +941,127 @@ class IssueStatusUpdateView(APIView):
         )
 
 
+REOPEN_WINDOW_DAYS = 7
+
+
+class IssueAdminStatusUpdateView(APIView):
+    permission_classes = [IsDistrictAdminOrSuperadmin]
+
+    ALLOWED_TRANSITIONS = {
+        'Submitted': ['Under Review'],
+        'Resolved': ['Closed'],
+    }
+
+    def patch(self, request, pk):
+        new_status = request.data.get('status')
+        remarks = request.data.get('remarks', '')
+
+        with transaction.atomic():
+            try:
+                issue = Issue.objects.select_for_update().select_related(
+                    'ward__municipality'
+                ).get(pk=pk)
+            except Issue.DoesNotExist:
+                return Response(
+                    {"detail": "Issue not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            if (
+                request.user.role.role_name == "District Admin"
+                and request.user.district_id
+                != issue.ward.municipality.district_id
+            ):
+                return Response(
+                    {
+                        "detail": (
+                            "You cannot update issues outside your district."
+                        )
+                    },
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            allowed_statuses = self.ALLOWED_TRANSITIONS.get(
+                issue.status, []
+            )
+
+            if new_status not in allowed_statuses:
+                return Response(
+                    {
+                        "detail": (
+                            f"Status cannot change from {issue.status} "
+                            f"to {new_status}."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if new_status == 'Closed':
+                error = self.get_closing_error(issue)
+
+                if error:
+                    return Response(
+                        {"detail": error},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+            previous_status = issue.status
+
+            issue.status = new_status
+            issue.save(update_fields=['status', 'updated_at'])
+
+            history = IssueStatusHistory.objects.create(
+                issue=issue,
+                previous_status=previous_status,
+                new_status=new_status,
+                changed_by=request.user,
+                remarks=remarks
+            )
+
+            notify_status_changed(
+                issue,
+                previous_status,
+                request.user,
+            )
+
+        return Response(
+            IssueStatusHistorySerializer(history).data,
+            status=status.HTTP_200_OK
+        )
+
+    def get_closing_error(self, issue):
+        # An issue can only be closed once the reporter can no longer
+        # request reopening.
+        if IssueReopenRequest.objects.filter(
+            issue=issue,
+            status='Pending'
+        ).exists():
+            return (
+                "This issue has a pending reopening request and "
+                "cannot be closed yet."
+            )
+
+        resolution_history = IssueStatusHistory.objects.filter(
+            issue=issue,
+            new_status='Resolved'
+        ).order_by('-created_at').first()
+
+        if resolution_history is None:
+            return None
+
+        reopen_deadline = resolution_history.created_at + timedelta(
+            days=REOPEN_WINDOW_DAYS
+        )
+
+        if timezone.now() <= reopen_deadline:
+            return (
+                "This issue can be closed after the 7-day reopening "
+                "period ends."
+            )
+
+        return None
+
+
 class IssueReopenRequestCreateView(APIView):
     permission_classes = [IsRegisteredUser]
 
