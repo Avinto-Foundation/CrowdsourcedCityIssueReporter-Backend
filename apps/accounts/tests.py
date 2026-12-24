@@ -767,6 +767,20 @@ class UserProfileTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['email'], 'profileuser01@example.com')
 
+    def test_profile_shows_role_like_login(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['role'], 'Registered User')
+
+    def test_profile_shows_staff_role(self):
+        self.user.role = Role.objects.get(role_name='Municipality Staff')
+        self.user.save(update_fields=['role'])
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.data['role'], 'Municipality Staff')
+
     def test_user_can_update_own_profile(self):
         response = self.client.patch(
             self.url,

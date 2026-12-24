@@ -172,7 +172,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 | GET | `csrf/` | Public | Get a CSRF token |
 | POST | `refresh/` | Cookie | Refresh the access token |
 | POST | `logout/` | Cookie | Log out and blacklist the refresh token |
-| GET, PUT, PATCH | `profile/` | Logged in | View or update own profile; includes `preferred_language` (`en` or `ne`) |
+| GET, PUT, PATCH | `profile/` | Logged in | View or update own profile; includes `preferred_language` (`en` or `ne`) and the read-only `role` name, as login returns it |
 | POST | `change-password/` | Logged in | Change own password |
 | GET | `manage-users/` | Superadmin, District Admin | List users within scope |
 | PATCH | `manage-users/<id>/status/` | Superadmin, District Admin | Suspend or reactivate a user |
