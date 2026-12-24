@@ -19,6 +19,8 @@ from .views import (
     IssueSubscriptionDeleteView,
     IssueNotificationListView,
     IssueNotificationMarkAsReadView,
+    IssueNotificationUnreadCountView,
+    IssueNotificationMarkAllAsReadView,
     IssueAssignmentView,
     IssueStatusUpdateView,
     IssueReopenRequestCreateView,
@@ -122,6 +124,18 @@ urlpatterns = [
         'notifications/',
         IssueNotificationListView.as_view(),
         name='issue-notification-list'
+    ),
+
+    path(
+        'notifications/unread-count/',
+        IssueNotificationUnreadCountView.as_view(),
+        name='issue-notification-unread-count'
+    ),
+
+    path(
+        'notifications/read-all/',
+        IssueNotificationMarkAllAsReadView.as_view(),
+        name='issue-notification-mark-all-read'
     ),
 
     path(
