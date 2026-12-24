@@ -1,9 +1,12 @@
-
 from django.urls import reverse
+from django.utils import timezone
+from django.core import mail
+
 from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from apps.accounts.email_verification import generate_verification_token
 from apps.accounts.models import Role, User
 from apps.geography.models import District, Municipality
 
@@ -33,6 +36,20 @@ class RegistrationTests(APITestCase):
 
         self.assertEqual(user.role.role_name, 'Registered User')
         self.assertTrue(user.check_password('StrongTestPass!2026'))
+
+        # New accounts must remain unverified until the email link is used.
+        self.assertIsNone(user.email_verified_at)
+        self.assertFalse(response.data['user']['email_verified'])
+        self.assertTrue(response.data['email_verification_required'])
+
+        # A verification email must be sent to the registered address.
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(
+            mail.outbox[0].to,
+            ['newuser01@example.com'],
+        )
+        self.assertIn('verify-email', mail.outbox[0].body)
+        self.assertIn('token=', mail.outbox[0].body)
 
     def test_registration_fails_when_passwords_do_not_match(self):
         url = reverse('register')
@@ -65,6 +82,7 @@ class LoginTests(APITestCase):
             email='loginuser01@example.com',
             password='StrongTestPass!2026',
             role=role,
+            email_verified_at=timezone.now(),
         )
 
         csrf_response = self.client.get(reverse('csrf-token'))
@@ -116,6 +134,190 @@ class LoginTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
 
+class EmailVerificationTests(APITestCase):
+
+    def setUp(self):
+        role = Role.objects.get(role_name='Registered User')
+
+        self.user = User.objects.create_user(
+            username='unverified01',
+            full_name='Unverified User',
+            email='unverified01@example.com',
+            password='StrongTestPass!2026',
+            role=role,
+        )
+
+        csrf_response = self.client.get(reverse('csrf-token'))
+        self.csrf_token = csrf_response.data['csrfToken']
+
+    def test_unverified_user_cannot_login(self):
+        response = self.client.post(
+            reverse('login'),
+            {
+                'login': 'unverified01@example.com',
+                'password': 'StrongTestPass!2026',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=self.csrf_token,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(response.data['email_verification_required'])
+        self.assertNotIn('access_token', response.cookies)
+        self.assertNotIn('refresh_token', response.cookies)
+
+    def test_user_can_verify_email_with_valid_token(self):
+        token = generate_verification_token(self.user)
+
+        response = self.client.get(
+            reverse('verify-email'),
+            {'token': token},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.user.refresh_from_db()
+        self.assertIsNotNone(self.user.email_verified_at)
+
+    def test_verified_user_can_login_after_verification(self):
+        token = generate_verification_token(self.user)
+        self.client.get(reverse('verify-email'), {'token': token})
+
+        response = self.client.post(
+            reverse('login'),
+            {
+                'login': 'unverified01',
+                'password': 'StrongTestPass!2026',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=self.csrf_token,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('access_token', response.cookies)
+
+    def test_verify_email_requires_token(self):
+        response = self.client.get(reverse('verify-email'))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_verify_email_rejects_invalid_token(self):
+        response = self.client.get(
+            reverse('verify-email'),
+            {'token': 'not-a-valid-token'},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.user.refresh_from_db()
+        self.assertIsNone(self.user.email_verified_at)
+
+    def test_verify_email_rejects_token_after_email_change(self):
+        token = generate_verification_token(self.user)
+
+        self.user.email = 'changed01@example.com'
+        self.user.save(update_fields=['email'])
+
+        response = self.client.get(
+            reverse('verify-email'),
+            {'token': token},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.user.refresh_from_db()
+        self.assertIsNone(self.user.email_verified_at)
+
+    def test_verify_email_for_already_verified_user(self):
+        self.user.email_verified_at = timezone.now()
+        self.user.save(update_fields=['email_verified_at'])
+
+        token = generate_verification_token(self.user)
+
+        response = self.client.get(
+            reverse('verify-email'),
+            {'token': token},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data['message'],
+            'Your email address is already verified.',
+        )
+
+    def test_resend_verification_sends_email_to_unverified_user(self):
+        response = self.client.post(
+            reverse('resend-verification-email'),
+            {'email': 'UNVERIFIED01@example.com'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(
+            mail.outbox[0].to,
+            ['unverified01@example.com'],
+        )
+
+    def test_resend_verification_does_not_email_verified_user(self):
+        self.user.email_verified_at = timezone.now()
+        self.user.save(update_fields=['email_verified_at'])
+
+        response = self.client.post(
+            reverse('resend-verification-email'),
+            {'email': 'unverified01@example.com'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_resend_verification_gives_same_response_for_unknown_email(self):
+        known_response = self.client.post(
+            reverse('resend-verification-email'),
+            {'email': 'unverified01@example.com'},
+            format='json',
+        )
+
+        unknown_response = self.client.post(
+            reverse('resend-verification-email'),
+            {'email': 'nobody@example.com'},
+            format='json',
+        )
+
+        self.assertEqual(unknown_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            unknown_response.data['message'],
+            known_response.data['message'],
+        )
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_resend_verification_requires_email(self):
+        response = self.client.post(
+            reverse('resend-verification-email'),
+            {},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_unverified_user_cookie_is_treated_as_anonymous(self):
+        access_token = RefreshToken.for_user(self.user).access_token
+        self.client.cookies['access_token'] = str(access_token)
+
+        response = self.client.get(reverse('user-profile'))
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_unverified_user_can_still_browse_public_issues(self):
+        access_token = RefreshToken.for_user(self.user).access_token
+        self.client.cookies['access_token'] = str(access_token)
+
+        response = self.client.get(reverse('issue-list'))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+
 class TokenLifecycleTests(APITestCase):
 
     def setUp(self):
@@ -127,6 +329,7 @@ class TokenLifecycleTests(APITestCase):
             email='tokenuser01@example.com',
             password='StrongTestPass!2026',
             role=role,
+            email_verified_at=timezone.now(),
         )
 
         self.refresh = RefreshToken.for_user(self.user)

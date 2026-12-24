@@ -11,6 +11,19 @@ urlpatterns = [
     path('refresh/', views.refresh_token, name='refresh-token'),
     path('logout/', views.logout, name='logout'),
 
+    # Email verification
+    path(
+        'verify-email/',
+        views.verify_email,
+        name='verify-email',
+    ),
+
+    path(
+        'resend-verification/',
+        views.resend_verification_email,
+        name='resend-verification-email',
+    ),
+
     path(
         'profile/',
         views.UserProfileView.as_view(),

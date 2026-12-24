@@ -1,3 +1,4 @@
+
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.authentication import SessionAuthentication
@@ -19,6 +20,12 @@ class CookieJWTAuthentication(JWTAuthentication):
             raise AuthenticationFailed(
                 'Invalid or expired access token.'
             )
+
+        # Unverified users are treated as anonymous.
+        # This allows them to browse public content while preventing
+        # access to endpoints that require authentication.
+        if user.email_verified_at is None:
+            return None
 
         SessionAuthentication().enforce_csrf(request._request)
 
