@@ -1,25 +1,33 @@
-# Crowdsourced City Issue Reporter – Backend
+# Crowdsourced City Issue Reporter (Civic Valley) – Backend
 
-Backend API for the Crowdsourced City Issue Reporter capstone project.
+Backend REST API for the Crowdsourced City Issue Reporter capstone project. Residents of the Kathmandu Valley (Kathmandu, Lalitpur and Bhaktapur) report civic issues. Municipality Staff, District Admins and a Superadmin assign, track and resolve them.
+
+The full requirements and their implementation status are kept in the project's requirements baseline document.
 
 ## Tech Stack
 
 - Python 3.14
-- Django
+- Django 6.1
 - Django REST Framework
-- PostgreSQL
+- Simple JWT (tokens stored in HTTP-only cookies)
+- PostgreSQL (psycopg 3)
+- Pillow (image uploads)
 - django-cors-headers
+- python-dotenv
 
 ## Project Structure
 
 ```text
 ├── apps/
-│   └── accounts/
-├── config/
+│   ├── accounts/      # Users, roles, auth (JWT cookies, CSRF), profile, staff and user management, email verification
+│   ├── categories/    # Bilingual issue categories (Superadmin-managed)
+│   ├── geography/     # District → Municipality → Ward models, read API, seed_geography command
+│   └── issues/        # Issues, images, votes, comments, flags, subscriptions, notifications,
+│                      # assignment, status history, reopening, feedback, map, dashboard
+├── config/            # Django settings and root URLs
 ├── requirements/
-│   └── base.txt
+│   └── base.txt       # Dependency list used for setup
 ├── .env.example
-├── .gitignore
 ├── manage.py
 └── README.md
 ```
@@ -53,11 +61,17 @@ pip install -r requirements/base.txt
 
 ### 4. Configure environment variables
 
-Copy `.env.example` to `.env` and update the values with your local configuration.
+Copy `.env.example` to `.env` and fill in your values:
+
+| Variable | Purpose |
+|---|---|
+| `SECRET_KEY` | Django secret key |
+| `DEBUG` | `True` for local development |
+| `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | PostgreSQL connection |
 
 ### 5. Configure PostgreSQL
 
-Create a PostgreSQL database and configure its credentials in `.env`.
+Create a PostgreSQL database that matches the credentials in `.env`.
 
 ### 6. Apply migrations
 
@@ -65,19 +79,136 @@ Create a PostgreSQL database and configure its credentials in `.env`.
 python manage.py migrate
 ```
 
-### 7. Run the development server
+This also creates the four roles (Registered User, Municipality Staff, District Admin and Superadmin) and marks any accounts that existed before email verification as verified.
+
+### 7. Load Kathmandu Valley geography
+
+```bash
+python manage.py seed_geography            # add --dry-run to preview
+```
+
+This loads the three districts, 21 municipalities and their wards, with English and Nepali names.
+
+### 8. Create the first Superadmin
+
+```bash
+python manage.py createsuperuser
+```
+
+You will be asked for a username, email, full name and password. The account is created with the Superadmin role and a verified email, so it can log in straight away.
+
+### 9. Run the development server
 
 ```bash
 python manage.py runserver
 ```
 
-The backend development server will be available at `http://127.0.0.1:8000/`.
+The API is available at `http://127.0.0.1:8000/`. The Django admin is at `/admin/`.
+
+### 10. Run the tests
+
+```bash
+python manage.py test
+```
+
+The tests need a PostgreSQL user that is allowed to create a test database.
+
+## Authentication Notes for the Frontend
+
+- Login sets `access_token` (15 minutes) and `refresh_token` (7 days) as HTTP-only cookies.
+- Call `GET /api/auth/csrf/` first, then send the token in the `X-CSRFToken` header on every POST, PUT, PATCH and DELETE request.
+- Send requests with credentials included (`credentials: 'include'` / `withCredentials: true`).
+- CORS allows `http://localhost:5173` and `http://127.0.0.1:5173` (Vite default).
+- Users with an unverified email are treated as guests. They can browse, but cannot log in or perform account actions.
+- Emails are printed to the console in development (`EMAIL_BACKEND` is the console backend).
+
+## API Endpoints
+
+All routes are under `/api/`. "Public" means no login is needed.
+
+### Accounts — `/api/auth/`
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| POST | `register/` | Public | Register a resident account; sends a verification email |
+| GET | `verify-email/?token=…` | Public | Verify an email address |
+| POST | `resend-verification/` | Public | Resend the verification email |
+| POST | `login/` | Public | Log in with email or username; sets cookies |
+| GET | `csrf/` | Public | Get a CSRF token |
+| POST | `refresh/` | Cookie | Refresh the access token |
+| POST | `logout/` | Cookie | Log out and blacklist the refresh token |
+| GET, PUT, PATCH | `profile/` | Logged in | View or update own profile |
+| POST | `change-password/` | Logged in | Change own password |
+| GET | `manage-users/` | Superadmin, District Admin | List users within scope |
+| PATCH | `manage-users/<id>/status/` | Superadmin, District Admin | Suspend or reactivate a user |
+| POST | `create-staff/` | Superadmin | Create a Municipality Staff or District Admin account |
+
+### Geography — `/api/geography/`
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `districts/` | Public | List districts |
+| GET | `municipalities/?district_id=` | Public | List municipalities |
+| GET | `wards/?municipality_id=` | Public | List wards |
+
+### Categories — `/api/categories/`
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/` | Public | List categories (only active ones for non-Superadmins) |
+| POST | `/` | Superadmin | Create a category |
+| GET | `<id>/` | Public | Category detail |
+| PUT, PATCH, DELETE | `<id>/` | Superadmin | Update or delete a category |
+
+### Issues — `/api/issues/`
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/` | Public | List issues; filters: `category`, `district`, `municipality`, `ward`, `status`, `search`; `sort` = `newest`, `oldest`, `priority`, `most_upvoted`, `recently_updated` |
+| GET | `<id>/` | Public | Issue detail (approximate location) |
+| GET | `map/` | Public | Map markers; same filters plus `min_lat`, `max_lat`, `min_lng`, `max_lng` |
+| POST | `create/` | Registered User | Report an issue |
+| POST | `check-duplicates/` | Registered User | Find same-category issues within 100 m |
+| GET, PUT, PATCH, DELETE | `<id>/edit-delete/` | Reporter | Edit or delete own issue while Submitted or Under Review |
+| GET | `<id>/images/` | Public | List image metadata |
+| POST | `<id>/images/` | Reporter / assigned staff / admins | Upload a JPEG, PNG or WebP image (`image_type` = `Reporter` or `Progress`; max 3 each, 5 MB) |
+| GET | `images/<id>/` | Public | Image file |
+| DELETE | `images/<id>/delete/` | Reporter | Delete own reporter image while editable |
+| POST | `<id>/vote/` | Registered User | Upvote |
+| DELETE | `<id>/unvote/` | Registered User | Remove upvote |
+| GET | `<id>/comments/` | Public | List comments |
+| POST | `<id>/comments/` | Registered User | Add a comment |
+| GET, PUT, PATCH, DELETE | `comments/<id>/` | Comment author | Manage own comment |
+| POST | `<id>/flag/` | Registered User | Flag an issue |
+| POST | `<id>/subscribe/` | Registered User | Follow an issue |
+| DELETE | `<id>/unsubscribe/` | Registered User | Unfollow an issue |
+| GET | `notifications/` | Registered User | List own notifications |
+| PATCH | `notifications/<id>/read/` | Registered User | Mark a notification as read |
+| PATCH | `<id>/assign/` | District Admin (own district), Superadmin | Assign or reassign to Municipality Staff |
+| PATCH | `<id>/status/` | Assigned Municipality Staff | Assigned → In Progress → Resolved |
+| POST | `<id>/reopen/` | Reporter | Request reopening within 7 days of resolution |
+| PATCH | `reopen-requests/<id>/review/` | District Admin (own district), Superadmin | Approve or reject a reopening request |
+| POST | `<id>/feedback/` | Reporter | Rate (1–5) and comment on a resolved issue |
+| GET | `dashboard/?period=all\|week\|month\|custom` | Staff and admins (scoped) | Dashboard statistics (`start_date`, `end_date` for `custom`) |
+
+## Known Issues
+
+These are tracked in the project's backend requirements audit:
+
+- Public issue list and detail responses do not include status, priority or category name yet.
+- Registration is not atomic: if sending the verification email fails, the account is created but the response is an error.
+- Assigning with `assigned_to` set to `null` can cause a server error.
+- An expired access cookie returns 401 even on public endpoints instead of treating the visitor as a guest.
+- Cookies use `secure=False` and `ALLOWED_HOSTS` is empty. Both must be configured before deployment.
 
 ## Security
 
 - Never commit `.env` or expose secret keys and database credentials.
 - Use `.env.example` as the environment configuration template.
 
-## Project Status
+## Project Status (24 December 2026)
 
-Initial backend setup and account model foundation.
+- **Built:** accounts and role-based access, email verification, staff and user management, geography (with seed data and API), categories, issue reporting, images, duplicate detection, search, filters and sorting, map data, assignment, status history, reopening, feedback, voting, comments, flags, subscriptions, notification endpoints, dashboards.
+- **Not started:** password reset, priority changes, Closed workflow, assignment history, public status history, flag moderation, automatic notifications, heatmap data, API documentation.
+
+See the project's requirements baseline document for the item-by-item status.
