@@ -21,7 +21,7 @@ The full requirements and their implementation status are kept in the project's 
 ```text
 ├── apps/
 │   ├── accounts/      # Users, roles, auth (JWT cookies, CSRF), profile, staff and user management, email verification, password reset
-│   ├── categories/    # Bilingual issue categories (Superadmin-managed)
+│   ├── categories/    # Bilingual issue categories (Superadmin-managed), seed_categories command
 │   ├── geography/     # District → Municipality → Ward models, read API, seed_geography command
 │   └── issues/        # Issues, images, votes, comments, flags, subscriptions, notifications,
 │                      # assignment, status and assignment history, reopening, feedback, map, dashboard
@@ -93,7 +93,15 @@ python manage.py seed_geography            # add --dry-run to preview
 
 This loads the three districts, 21 municipalities and their wards, with English and Nepali names.
 
-### 8. Create the first Superadmin
+### 8. Load the issue categories
+
+```bash
+python manage.py seed_categories            # add --dry-run to preview
+```
+
+This adds the six default categories (Roads and Footpaths, Waste Management, Water Supply, Drainage and Sewage, Streetlights, Public Infrastructure) with English and Nepali names and descriptions. Categories that already exist are left unchanged, so it is safe to run again. Superadmins can add, edit or deactivate categories afterwards.
+
+### 9. Create the first Superadmin
 
 ```bash
 python manage.py createsuperuser
@@ -101,7 +109,7 @@ python manage.py createsuperuser
 
 You will be asked for a username, email, full name and password. The account is created with the Superadmin role and a verified email, so it can log in straight away.
 
-### 9. Run the development server
+### 10. Run the development server
 
 ```bash
 python manage.py runserver
@@ -109,7 +117,7 @@ python manage.py runserver
 
 The API is available at `http://127.0.0.1:8000/`. The Django admin is at `/admin/`.
 
-### 10. Run the tests
+### 11. Run the tests
 
 The tests use pytest with pytest-django:
 

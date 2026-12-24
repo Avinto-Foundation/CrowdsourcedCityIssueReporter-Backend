@@ -1,10 +1,16 @@
 
+from io import StringIO
+
+from django.core.management import call_command
 from django.urls import reverse
 
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import Role, User
+from apps.categories.management.commands.seed_categories import (
+    DEFAULT_CATEGORIES,
+)
 from apps.categories.models import Category
 from apps.geography.models import District, Municipality, Ward
 from apps.issues.models import Issue
@@ -331,3 +337,94 @@ class CategoryManagementTests(APITestCase):
             response.status_code,
             status.HTTP_403_FORBIDDEN,
         )
+
+
+class SeedCategoriesCommandTests(APITestCase):
+
+    def seed(self, *args):
+        output = StringIO()
+        call_command("seed_categories", *args, stdout=output)
+        return output.getvalue()
+
+    def test_adds_the_default_categories_in_english_and_nepali(self):
+        output = self.seed()
+
+        self.assertIn("Created: 6", output)
+        self.assertEqual(Category.objects.count(), 6)
+
+        for category_data in DEFAULT_CATEGORIES:
+            category = Category.objects.get(
+                category_name_en=category_data["category_name_en"]
+            )
+            self.assertTrue(category.category_name_ne)
+            self.assertTrue(category.description_en)
+            self.assertTrue(category.description_ne)
+            self.assertTrue(category.is_active)
+
+        self.assertEqual(
+            sorted(Category.objects.values_list(
+                "category_name_en", flat=True
+            )),
+            [
+                "Drainage and Sewage",
+                "Public Infrastructure",
+                "Roads and Footpaths",
+                "Streetlights",
+                "Waste Management",
+                "Water Supply",
+            ],
+        )
+
+    def test_running_again_adds_nothing(self):
+        self.seed()
+        output = self.seed()
+
+        self.assertIn("Created: 0", output)
+        self.assertIn("Existing: 6", output)
+        self.assertEqual(Category.objects.count(), 6)
+
+    def test_keeps_other_categories_and_administrator_changes(self):
+        Category.objects.create(
+            category_name_en="Road Damage",
+            category_name_ne="सडक क्षति",
+            description_en="Damaged roads and potholes",
+            description_ne="क्षतिग्रस्त सडक",
+        )
+        Category.objects.create(
+            category_name_en="Streetlights",
+            category_name_ne="सडक बत्ती",
+            description_en="Edited by an administrator",
+            description_ne="प्रशासकले सम्पादन गरेको",
+            is_active=False,
+        )
+
+        output = self.seed()
+
+        self.assertIn("Created: 5", output)
+        self.assertIn("Existing: 1", output)
+        self.assertEqual(Category.objects.count(), 7)
+        self.assertTrue(
+            Category.objects.filter(category_name_en="Road Damage").exists()
+        )
+
+        streetlights = Category.objects.get(category_name_en="Streetlights")
+        self.assertEqual(
+            streetlights.description_en,
+            "Edited by an administrator",
+        )
+        self.assertFalse(streetlights.is_active)
+
+    def test_dry_run_saves_nothing(self):
+        output = self.seed("--dry-run")
+
+        self.assertIn("DRY RUN", output)
+        self.assertIn("Created: 6", output)
+        self.assertEqual(Category.objects.count(), 0)
+
+    def test_seeded_categories_are_listed_publicly(self):
+        self.seed()
+
+        response = self.client.get(reverse("category-list-create"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 6)
