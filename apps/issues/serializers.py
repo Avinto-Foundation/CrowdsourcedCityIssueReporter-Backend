@@ -17,6 +17,14 @@ from .models import (
 # Exact coordinates remain stored in the database.
 PUBLIC_COORDINATE_DECIMALS = 2
 
+# Image formats accepted for issue photos. The content type is
+# detected from the file itself by Pillow, not taken from the browser.
+ALLOWED_IMAGE_CONTENT_TYPES = [
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+]
+
 class IssueSerializer(serializers.ModelSerializer):
     vote_count = serializers.IntegerField(
         source='votes.count',
@@ -316,6 +324,11 @@ class IssueImageSerializer(serializers.ModelSerializer):
         if value.size > max_size:
             raise serializers.ValidationError(
                 "Image size cannot exceed 5 MB."
+            )
+
+        if value.content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
+            raise serializers.ValidationError(
+                "Only JPEG, PNG and WebP images are allowed."
             )
 
         return value

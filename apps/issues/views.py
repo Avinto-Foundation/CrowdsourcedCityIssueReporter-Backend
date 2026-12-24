@@ -34,6 +34,7 @@ from .models import (
 )
 
 from .serializers import (
+    ALLOWED_IMAGE_CONTENT_TYPES,
     IssueSerializer,
     PublicIssueSerializer,
     IssueMapSerializer,
@@ -1205,9 +1206,16 @@ class IssueImageDetailView(APIView):
         except IssueImage.DoesNotExist:
             raise NotFound("Image not found.")
 
+        # Images stored before the format allowlist are served as
+        # downloads so the browser never renders an unexpected type.
+        content_type = image.content_type
+
+        if content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
+            content_type = 'application/octet-stream'
+
         return HttpResponse(
             bytes(image.image_data),
-            content_type=image.content_type
+            content_type=content_type
         )
 
 
