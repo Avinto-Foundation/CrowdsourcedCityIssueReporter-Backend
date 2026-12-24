@@ -29,11 +29,17 @@ from apps.accounts.serializers import (
     UserManagementListSerializer,
     StaffAccountCreationSerializer,
     UserAccountStatusSerializer,
+    PasswordResetRequestSerializer,
+    PasswordResetConfirmSerializer,
 )
 from apps.accounts.email_verification import (
     send_verification_email,
     verify_email_token,
     mark_email_verified,
+)
+from apps.accounts.password_reset import (
+    send_password_reset_email,
+    log_out_all_sessions,
 )
 
 
@@ -152,6 +158,71 @@ def resend_verification_email(request):
             'message': (
                 'If an active, unverified account exists for that '
                 'email address, a verification email has been sent.'
+            ),
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
+# --------------------------------------------------
+# PASSWORD RESET REQUEST
+# --------------------------------------------------
+
+@api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def password_reset_request(request):
+    serializer = PasswordResetRequestSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+
+    user = User.objects.filter(
+        email__iexact=serializer.validated_data['email'].strip(),
+        is_active=True,
+    ).first()
+
+    # Use a generic response to avoid revealing whether
+    # an email address belongs to an account.
+    if user:
+        send_password_reset_email(user)
+
+    return Response(
+        {
+            'message': (
+                'If an active account exists for that email address, '
+                'a password reset link has been sent.'
+            ),
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
+# --------------------------------------------------
+# PASSWORD RESET CONFIRM
+# --------------------------------------------------
+
+@api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def password_reset_confirm(request):
+    serializer = PasswordResetConfirmSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+
+    user = serializer.validated_data['user']
+
+    user.set_password(serializer.validated_data['new_password'])
+    user.save(update_fields=['password'])
+
+    # Opening the reset link proves the user controls the email address.
+    mark_email_verified(user)
+
+    # Sign out every existing session after the password changes.
+    log_out_all_sessions(user)
+
+    return Response(
+        {
+            'message': (
+                'Your password has been reset successfully. '
+                'You can now log in with your new password.'
             ),
         },
         status=status.HTTP_200_OK,

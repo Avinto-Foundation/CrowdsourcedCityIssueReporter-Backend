@@ -24,6 +24,19 @@ urlpatterns = [
         name='resend-verification-email',
     ),
 
+    # Password reset
+    path(
+        'password-reset/',
+        views.password_reset_request,
+        name='password-reset',
+    ),
+
+    path(
+        'password-reset/confirm/',
+        views.password_reset_confirm,
+        name='password-reset-confirm',
+    ),
+
     path(
         'profile/',
         views.UserProfileView.as_view(),
