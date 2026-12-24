@@ -25,6 +25,7 @@ from .views import (
     IssueAssignmentHistoryView,
     IssuePriorityUpdateView,
     IssueStatusUpdateView,
+    IssueAdminStatusUpdateView,
     IssueReopenRequestCreateView,
     IssueReopenRequestReviewView,
     IssueFeedbackCreateView,
@@ -168,6 +169,12 @@ urlpatterns = [
         '<int:pk>/status/',
         IssueStatusUpdateView.as_view(),
         name='issue-status-update'
+    ),
+
+    path(
+        '<int:pk>/admin-status/',
+        IssueAdminStatusUpdateView.as_view(),
+        name='issue-admin-status-update'
     ),
 
     path(
