@@ -458,6 +458,9 @@ class PublicIssueDetailSerializer(PublicIssueSerializer):
     it: their vote, whether they follow or flagged it, and whether they
     reported it. These describe only the requesting user, so they reveal
     nothing about anyone else; guests get null and false.
+
+    is_hidden is only ever true for the reporter and responsible staff:
+    everyone else gets a 404 for a hidden issue.
     """
     user_vote = serializers.SerializerMethodField()
     is_subscribed = serializers.SerializerMethodField()
@@ -470,6 +473,7 @@ class PublicIssueDetailSerializer(PublicIssueSerializer):
             'is_subscribed',
             'has_flagged',
             'is_reporter',
+            'is_hidden',
         ]
 
     def get_request_user(self):

@@ -200,7 +200,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | GET | `/` | Public | List issues; filters: `category`, `district`, `municipality`, `ward`, `status`, `search`; `sort` = `newest`, `oldest`, `priority`, `most_upvoted`, `recently_updated` |
-| GET | `<id>/` | Public | Issue detail (approximate location). For a signed-in user it also says whether they voted (`user_vote`), follow it (`is_subscribed`), flagged it (`has_flagged`) or reported it (`is_reporter`) |
+| GET | `<id>/` | Public | Issue detail (approximate location). For a signed-in user it also says whether they voted (`user_vote`), follow it (`is_subscribed`), flagged it (`has_flagged`) or reported it (`is_reporter`), and whether it is hidden (`is_hidden`; only the reporter and responsible staff can open a hidden issue) |
 | GET | `map/` | Public | Map markers; same filters plus `min_lat`, `max_lat`, `min_lng`, `max_lng`, `date_from`, `date_to` (YYYY-MM-DD) |
 | GET | `heatmap/` | Public | Issue counts per grid cell (`points` with `latitude`, `longitude`, `count`, plus `max_count`); map filters plus `precision` 1–3 decimal places (default 2, about 1.1 km) |
 | GET | `mine/` | Registered User | Own submitted issues, newest first (exact location) |
