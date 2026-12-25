@@ -9498,3 +9498,91 @@ class NepalTimeDateFilterTests(APITestCase):
         )
 
         self.assertEqual(response.data["total_issues"], 1)
+
+
+class IssueDetailUserStateTests(APITestCase):
+    """
+    The detail endpoint tells the requesting user whether they follow,
+    flagged or reported the issue, and nothing about other users.
+    """
+
+    def setUp(self):
+        registered_role = Role.objects.get(role_name="Registered User")
+
+        district = District.objects.create(district_name="State District")
+        municipality = Municipality.objects.create(
+            district=district,
+            municipality_name="State Municipality",
+        )
+        ward = Ward.objects.create(municipality=municipality, ward_number=1)
+        category = Category.objects.create(
+            category_name_en="Streetlights",
+            category_name_ne="सडक बत्ती",
+            description_en="Broken lights",
+            description_ne="बिग्रेका बत्ती",
+            is_active=True,
+        )
+
+        def create_user(username):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username.title(),
+                role=registered_role,
+            )
+
+        self.reporter = create_user("statereporter")
+        self.follower = create_user("statefollower")
+        self.other = create_user("stateother")
+
+        self.issue = Issue.objects.create(
+            user=self.reporter,
+            category=category,
+            ward=ward,
+            title="Dark street",
+            description="No light at night",
+            latitude=27.7172,
+            longitude=85.3240,
+        )
+        self.detail_url = reverse("issue-detail", args=[self.issue.id])
+
+    def get_detail(self, user):
+        self.client.force_authenticate(user=user)
+        return self.client.get(self.detail_url).data
+
+    def test_guest_gets_false_for_everything(self):
+        data = self.get_detail(None)
+
+        self.assertFalse(data["is_subscribed"])
+        self.assertFalse(data["has_flagged"])
+        self.assertFalse(data["is_reporter"])
+
+    def test_reporter_is_told_it_is_their_report(self):
+        self.assertTrue(self.get_detail(self.reporter)["is_reporter"])
+        self.assertFalse(self.get_detail(self.follower)["is_reporter"])
+
+    def test_follower_is_told_they_follow_and_others_are_not(self):
+        IssueSubscription.objects.create(issue=self.issue, user=self.follower)
+
+        self.assertTrue(self.get_detail(self.follower)["is_subscribed"])
+        self.assertFalse(self.get_detail(self.other)["is_subscribed"])
+        self.assertFalse(self.get_detail(None)["is_subscribed"])
+
+    def test_flagger_is_told_they_flagged_and_others_are_not(self):
+        IssueFlag.objects.create(
+            issue=self.issue,
+            user=self.follower,
+            reason="Duplicate",
+        )
+
+        self.assertTrue(self.get_detail(self.follower)["has_flagged"])
+        self.assertFalse(self.get_detail(self.other)["has_flagged"])
+
+    def test_following_then_unfollowing_updates_the_detail(self):
+        self.client.force_authenticate(user=self.follower)
+        self.client.post(reverse("issue-subscribe", args=[self.issue.id]))
+        self.assertTrue(self.client.get(self.detail_url).data["is_subscribed"])
+
+        self.client.delete(reverse("issue-unsubscribe", args=[self.issue.id]))
+        self.assertFalse(self.client.get(self.detail_url).data["is_subscribed"])
