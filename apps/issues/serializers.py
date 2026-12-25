@@ -1,6 +1,8 @@
 
 from django.conf import settings
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
+
 from apps.geography.serializers import WardSerializer
 from .models import (
     Issue,
@@ -15,6 +17,7 @@ from .models import (
     IssueReopenRequest,
     IssueFeedback,
 )
+from .reopening import get_reopen_deadline
 
 # Public responses show approximate locations only (about 1 km).
 # Exact coordinates remain stored in the database.
@@ -461,11 +464,18 @@ class PublicIssueDetailSerializer(PublicIssueSerializer):
 
     is_hidden is only ever true for the reporter and responsible staff:
     everyone else gets a 404 for a hidden issue.
+
+    The reporter is also told what they can still do once it is resolved:
+    until when they can ask to reopen it, whether a request is pending,
+    and whether they gave feedback. Everyone else gets null and false.
     """
     user_vote = serializers.SerializerMethodField()
     is_subscribed = serializers.SerializerMethodField()
     has_flagged = serializers.SerializerMethodField()
     is_reporter = serializers.SerializerMethodField()
+    reopen_deadline = serializers.SerializerMethodField()
+    has_pending_reopen_request = serializers.SerializerMethodField()
+    has_given_feedback = serializers.SerializerMethodField()
 
     class Meta(PublicIssueSerializer.Meta):
         fields = PublicIssueSerializer.Meta.fields + [
@@ -474,6 +484,9 @@ class PublicIssueDetailSerializer(PublicIssueSerializer):
             'has_flagged',
             'is_reporter',
             'is_hidden',
+            'reopen_deadline',
+            'has_pending_reopen_request',
+            'has_given_feedback',
         ]
 
     def get_request_user(self):
@@ -514,6 +527,32 @@ class PublicIssueDetailSerializer(PublicIssueSerializer):
         user = self.get_request_user()
 
         return user is not None and obj.user_id == user.id
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_reopen_deadline(self, obj):
+        # Only a resolved issue can be reopened, and only by its reporter.
+        if obj.status != 'Resolved' or not self.get_is_reporter(obj):
+            return None
+
+        deadline = get_reopen_deadline(obj)
+
+        if deadline is None:
+            return None
+
+        return serializers.DateTimeField().to_representation(deadline)
+
+    def get_has_pending_reopen_request(self, obj) -> bool:
+        return self.get_is_reporter(obj) and IssueReopenRequest.objects.filter(
+            issue=obj,
+            user_id=obj.user_id,
+            status='Pending',
+        ).exists()
+
+    def get_has_given_feedback(self, obj) -> bool:
+        return self.get_is_reporter(obj) and IssueFeedback.objects.filter(
+            issue=obj,
+            user_id=obj.user_id,
+        ).exists()
 
 
 class IssueVoteSerializer(serializers.Serializer):

@@ -22,6 +22,7 @@ from rest_framework.exceptions import (
     PermissionDenied,
 )
 
+from .reopening import get_reopen_deadline
 from .models import (
     Issue,
     IssueImage,
@@ -1682,9 +1683,6 @@ class IssueStatusUpdateView(APIView):
         )
 
 
-REOPEN_WINDOW_DAYS = 7
-
-
 class IssueAdminStatusUpdateView(APIView):
     permission_classes = [IsDistrictAdminOrSuperadmin]
 
@@ -1789,18 +1787,10 @@ class IssueAdminStatusUpdateView(APIView):
                 "cannot be closed yet."
             )
 
-        resolution_history = IssueStatusHistory.objects.filter(
-            issue=issue,
-            new_status='Resolved',
-            entry_type=IssueStatusHistory.STATUS_CHANGE,
-        ).order_by('-created_at').first()
+        reopen_deadline = get_reopen_deadline(issue)
 
-        if resolution_history is None:
+        if reopen_deadline is None:
             return None
-
-        reopen_deadline = resolution_history.created_at + timedelta(
-            days=REOPEN_WINDOW_DAYS
-        )
 
         if timezone.now() <= reopen_deadline:
             return (
@@ -1848,13 +1838,9 @@ class IssueReopenRequestCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-            resolution_history = IssueStatusHistory.objects.filter(
-                issue=issue,
-                new_status='Resolved',
-                entry_type=IssueStatusHistory.STATUS_CHANGE,
-            ).order_by('-created_at').first()
+            deadline = get_reopen_deadline(issue)
 
-            if resolution_history is None:
+            if deadline is None:
                 return Response(
                     {
                         "detail": (
@@ -1863,10 +1849,6 @@ class IssueReopenRequestCreateView(APIView):
                     },
                     status=status.HTTP_400_BAD_REQUEST
                 )
-
-            deadline = resolution_history.created_at + timedelta(
-                days=REOPEN_WINDOW_DAYS
-            )
 
             if timezone.now() > deadline:
                 return Response(
