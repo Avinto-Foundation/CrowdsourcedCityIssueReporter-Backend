@@ -9725,3 +9725,160 @@ class IssueDetailUserStateTests(APITestCase):
         self.assertTrue(self.get_detail(self.reporter)["has_given_feedback"])
         self.assertFalse(self.get_detail(self.other)["has_given_feedback"])
 
+
+class AssignableStaffTests(APITestCase):
+    """
+    Administrators can list the active Municipality Staff of an issue's
+    municipality, to choose whom to assign it to, and no one else.
+    """
+
+    def setUp(self):
+        roles = {
+            name: Role.objects.get(role_name=name)
+            for name in [
+                "Registered User",
+                "Municipality Staff",
+                "District Admin",
+                "Superadmin",
+            ]
+        }
+        self.district = District.objects.create(district_name="Staff District")
+        other_district = District.objects.create(district_name="Other District")
+        self.municipality = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Staff Municipality",
+        )
+        neighbour = Municipality.objects.create(
+            district=self.district,
+            municipality_name="Neighbour Municipality",
+        )
+        ward = Ward.objects.create(municipality=self.municipality, ward_number=1)
+        category = Category.objects.create(
+            category_name_en="Drains",
+            category_name_ne="ढल",
+            description_en="Blocked drains",
+            description_ne="थुनिएका ढल",
+            is_active=True,
+        )
+
+        def create_user(username, role, **extra):
+            return User.objects.create_user(
+                username=username,
+                email=f"{username}@example.com",
+                password="TestPassword123!",
+                full_name=username.title(),
+                role=roles[role],
+                **extra,
+            )
+
+        self.resident = create_user("assignresident", "Registered User")
+        self.busy = create_user(
+            "busystaff", "Municipality Staff", municipality=self.municipality
+        )
+        self.free = create_user(
+            "freestaff", "Municipality Staff", municipality=self.municipality
+        )
+        create_user(
+            "inactivestaff",
+            "Municipality Staff",
+            municipality=self.municipality,
+            is_active=False,
+        )
+        create_user(
+            "neighbourstaff", "Municipality Staff", municipality=neighbour
+        )
+        self.admin = create_user(
+            "districtadmin", "District Admin", district=self.district
+        )
+        self.other_admin = create_user(
+            "otheradmin", "District Admin", district=other_district
+        )
+        self.superadmin = create_user("assignsuper", "Superadmin")
+
+        def create_issue(title, **extra):
+            return Issue.objects.create(
+                user=self.resident,
+                category=category,
+                ward=ward,
+                title=title,
+                description="Needs fixing",
+                latitude=27.7172,
+                longitude=85.3240,
+                **extra,
+            )
+
+        self.issue = create_issue("Unassigned drain")
+        create_issue("Busy one", assigned_to=self.busy, status="In Progress")
+        create_issue("Busy two", assigned_to=self.busy, status="Assigned")
+        # Finished work does not count towards the workload.
+        create_issue("Done", assigned_to=self.free, status="Closed")
+        self.url = reverse("issue-assignable-staff", args=[self.issue.id])
+
+    def test_lists_active_staff_of_the_municipality_least_busy_first(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [(member["username"], member["open_issue_count"]) for member in response.data],
+            [("freestaff", 0), ("busystaff", 2)],
+        )
+        self.assertEqual(
+            set(response.data[0]),
+            {"id", "full_name", "username", "open_issue_count"},
+        )
+
+    def test_superadmin_can_list_staff(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        self.assertEqual(len(self.client.get(self.url).data), 2)
+
+    def test_admin_of_another_district_is_refused(self):
+        self.client.force_authenticate(user=self.other_admin)
+
+        self.assertEqual(
+            self.client.get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_staff_residents_and_guests_are_refused(self):
+        for user in [self.busy, self.resident]:
+            self.client.force_authenticate(user=user)
+            self.assertEqual(
+                self.client.get(self.url).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+
+        self.client.force_authenticate(user=None)
+        self.assertIn(
+            self.client.get(self.url).status_code,
+            [status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN],
+        )
+
+    def test_missing_issue_is_not_found(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get(
+            reverse("issue-assignable-staff", args=[999999])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_reopen_requests_can_be_filtered_by_issue(self):
+        other = Issue.objects.get(title="Done")
+        for issue in [self.issue, other]:
+            IssueReopenRequest.objects.create(
+                issue=issue, user=self.resident, reason="Still broken."
+            )
+        self.client.force_authenticate(user=self.admin)
+        url = reverse("admin-reopen-request-list")
+
+        response = self.client.get(url, {"issue": self.issue.id})
+        self.assertEqual(
+            [item["issue"]["id"] for item in response.data["results"]],
+            [self.issue.id],
+        )
+        self.assertEqual(
+            self.client.get(url, {"issue": "abc"}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+

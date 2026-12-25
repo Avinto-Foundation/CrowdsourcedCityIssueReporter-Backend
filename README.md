@@ -232,6 +232,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 | PATCH | `notifications/read-all/` | Logged in | Mark all own notifications as read |
 | PATCH | `notifications/<id>/read/` | Logged in | Mark a notification as read |
 | PATCH | `<id>/assign/` | District Admin (own district), Superadmin | Assign or reassign to active Municipality Staff of the issue's municipality (`assigned_to` required; not allowed once Resolved or Closed) |
+| GET | `<id>/assignable-staff/` | District Admin (own district), Superadmin | Active Municipality Staff of the issue's municipality who can be assigned it (`id`, `full_name`, `username`, `open_issue_count`), fewest open assigned issues first |
 | GET | `<id>/priority-history/` | Public | Priority timeline, oldest first; responsible staff and admins also see who made each change and remarks. Hidden issues: reporter and responsible staff only |
 | PATCH | `<id>/priority/` | District Admin (own district), Superadmin | Change priority (`priority`, optional `remarks`); recorded in history and notified |
 | GET | `<id>/status-history/` | Public | Status timeline, oldest first; each entry has an `entry_type` (`Status Change` or `Reopen Rejected`); responsible staff and admins also see who made each change and remarks. Hidden issues: reporter and responsible staff only |
@@ -239,7 +240,7 @@ All routes are under `/api/`. "Public" means no login is needed.
 | PATCH | `<id>/status/` | Assigned Municipality Staff | Assigned → In Progress → Resolved |
 | PATCH | `<id>/admin-status/` | District Admin (own district), Superadmin | Submitted → Under Review, or Resolved → Closed once the 7-day reopening period has ended with no pending request |
 | POST | `<id>/reopen/` | Reporter | Request reopening within 7 days of resolution |
-| GET | `reopen-requests/` | District Admin (own district), Superadmin | List reopening requests for review, newest first; filter with `status` (Pending, Approved, Rejected) |
+| GET | `reopen-requests/` | District Admin (own district), Superadmin | List reopening requests for review, newest first; filter with `status` (Pending, Approved, Rejected) and `issue` (an issue id) |
 | PATCH | `reopen-requests/<id>/review/` | District Admin (own district), Superadmin | Approve or reject a reopening request. Approval returns the issue to Under Review; both decisions are recorded in the status history (a rejection as a `Reopen Rejected` entry that leaves the issue Resolved) |
 | POST | `<id>/feedback/` | Reporter | Rate (1–5) and comment on a resolved issue |
 | GET | `dashboard/?period=all\|week\|month\|custom` | Staff and admins (scoped) | Dashboard statistics (`start_date`, `end_date` for `custom`); includes `most_affected_areas` (top 5 wards and municipalities ranked by total issues, then open issues) and `resolution` (resolution rate, average/fastest/slowest resolution hours, open issue ages, longest waiting issues, by category and municipality) |

@@ -6,6 +6,7 @@ from .pagination import IssueMapPagination
 
 from django.conf import settings
 from django.db import models, transaction
+from django.contrib.auth import get_user_model
 from django.db.models import Q, Count, Avg
 from django.db.models.functions import Round
 from django.utils import timezone
@@ -969,6 +970,67 @@ class IssueNotificationMarkAllAsReadView(APIView):
         return Response({"marked_as_read": updated_count})
 
 
+class AssignableStaffView(APIView):
+    """
+    The active Municipality Staff an issue can be assigned to: those of the
+    issue's municipality, fewest open assigned issues first. Only the
+    administrators who can assign the issue may see the list.
+    """
+    permission_classes = [IsDistrictAdminOrSuperadmin]
+
+    @extend_schema(responses=inline_serializer(
+        "AssignableStaffMember",
+        many=True,
+        fields={
+            "id": serializers.IntegerField(),
+            "full_name": serializers.CharField(),
+            "username": serializers.CharField(),
+            "open_issue_count": serializers.IntegerField(),
+        },
+    ))
+    def get(self, request, pk):
+        try:
+            issue = Issue.objects.select_related(
+                'ward__municipality'
+            ).get(pk=pk)
+        except Issue.DoesNotExist:
+            return Response(
+                {"detail": "Issue not found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        if (
+            request.user.role.role_name == "District Admin"
+            and request.user.district_id
+            != issue.ward.municipality.district_id
+        ):
+            return Response(
+                {"detail": "You cannot assign issues outside your district."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        staff = get_user_model().objects.filter(
+            is_active=True,
+            role__role_name="Municipality Staff",
+            municipality_id=issue.ward.municipality_id,
+        ).annotate(
+            open_issue_count=Count(
+                'assigned_issues',
+                filter=Q(assigned_issues__status__in=Issue.OPEN_STATUSES),
+            )
+        ).order_by('open_issue_count', 'full_name', 'id')
+
+        return Response([
+            {
+                'id': member.id,
+                'full_name': member.full_name,
+                'username': member.username,
+                'open_issue_count': member.open_issue_count,
+            }
+            for member in staff
+        ])
+
+
 class IssueAssignmentView(APIView):
     permission_classes = [IsDistrictAdminOrSuperadmin]
 
@@ -1343,7 +1405,8 @@ class AdminIssueFlagListView(generics.ListAPIView):
 class AdminReopenRequestListView(generics.ListAPIView):
     """
     List reopening requests for review: District Admins see their own
-    district, Superadmins see every request. Filter with ?status=Pending.
+    district, Superadmins see every request. Filter with ?status=Pending
+    and ?issue=<id>.
     """
     serializer_class = AdminReopenRequestSerializer
     permission_classes = [IsDistrictAdminOrSuperadmin]
@@ -1358,6 +1421,7 @@ class AdminReopenRequestListView(generics.ListAPIView):
                     for choice in IssueReopenRequest.STATUS_CHOICES
                 ],
             ),
+            OpenApiParameter("issue", OpenApiTypes.INT),
         ],
     )
     def get(self, request, *args, **kwargs):
@@ -1376,6 +1440,14 @@ class AdminReopenRequestListView(generics.ListAPIView):
             queryset = queryset.filter(
                 issue__ward__municipality__district_id=user.district_id
             )
+
+        issue_value = self.request.query_params.get('issue')
+
+        if issue_value is not None:
+            if not issue_value.isdigit():
+                raise ValidationError("issue must be an issue id.")
+
+            queryset = queryset.filter(issue_id=int(issue_value))
 
         status_value = self.request.query_params.get('status')
 
