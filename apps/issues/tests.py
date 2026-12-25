@@ -755,6 +755,42 @@ class IssueCreationTests(APITestCase):
             "Issue inside map area",
         )
 
+    def test_issue_map_area_uses_public_locations_only(self):
+        # Stored at 27.717213, shown publicly as 27.72. Boxes that contain
+        # the exact location but not the public one must not find it, or
+        # shrinking boxes could reveal where the issue really is.
+        issue = Issue.objects.create(
+            user=self.user,
+            category=self.category,
+            ward=self.ward,
+            title="Precisely located issue",
+            description="Exact location must stay private.",
+            latitude=27.717213,
+            longitude=85.324087,
+        )
+
+        def found(min_lat, max_lat, min_lng, max_lng):
+            response = self.client.get(
+                reverse("issue-map"),
+                {
+                    "min_lat": min_lat,
+                    "max_lat": max_lat,
+                    "min_lng": min_lng,
+                    "max_lng": max_lng,
+                },
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            return issue.id in {
+                result["id"] for result in response.data["results"]
+            }
+
+        # A tight box around the exact location: not found.
+        self.assertFalse(found(27.7172, 27.7173, 85.3240, 85.3241))
+        # A box around the public location: found.
+        self.assertTrue(found(27.72, 27.72, 85.32, 85.32))
+        # Every box splitting the public cell gives the same answer.
+        self.assertFalse(found(27.7150, 27.7199, 85.3150, 85.3249))
+
     def test_issue_map_rejects_incomplete_map_boundaries(self):
         response = self.client.get(
             reverse("issue-map"),
@@ -7974,11 +8010,16 @@ class IssueHeatmapTests(APITestCase):
         self.assertEqual(response.data["points"][0]["count"], 2)
 
     def test_precision_controls_cell_size(self):
-        fine = self.client.get(self.url, {"precision": "3"})
         coarse = self.client.get(self.url, {"precision": "1"})
 
-        self.assertEqual(len(fine.data["points"]), 3)
         self.assertEqual(self.cells(coarse), {(27.7, 85.3): 3})
+
+    def test_cells_are_never_finer_than_public_locations(self):
+        # About 110 m cells would show a lone issue far more precisely
+        # than the 2 decimal (about 1 km) public location.
+        response = self.client.get(self.url, {"precision": "3"})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_exact_coordinates_are_never_returned(self):
         response = self.client.get(self.url)
@@ -8051,6 +8092,7 @@ class IssueHeatmapTests(APITestCase):
     def test_invalid_parameters_are_rejected(self):
         for params in [
             {"precision": "0"},
+            {"precision": "3"},
             {"precision": "4"},
             {"precision": "abc"},
             {"date_from": "24-12-2026"},
