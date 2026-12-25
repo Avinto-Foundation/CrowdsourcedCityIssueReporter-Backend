@@ -40,6 +40,7 @@ from .models import (
 
 from .serializers import (
     ALLOWED_IMAGE_CONTENT_TYPES,
+    PUBLIC_COORDINATE_DECIMALS,
     IssueSerializer,
     PublicIssueSerializer,
     PublicIssueDetailSerializer,
@@ -443,11 +444,20 @@ def apply_map_filters(queryset, params):
                 "Invalid map boundary values."
             )
 
-        queryset = queryset.filter(
-            latitude__gte=min_lat,
-            latitude__lte=max_lat,
-            longitude__gte=min_lng,
-            longitude__lte=max_lng,
+        # Compare against the rounded public location, not the exact one:
+        # otherwise ever smaller boxes could pin down where an issue is.
+        queryset = queryset.annotate(
+            public_latitude=Round(
+                'latitude', precision=PUBLIC_COORDINATE_DECIMALS
+            ),
+            public_longitude=Round(
+                'longitude', precision=PUBLIC_COORDINATE_DECIMALS
+            ),
+        ).filter(
+            public_latitude__gte=min_lat,
+            public_latitude__lte=max_lat,
+            public_longitude__gte=min_lng,
+            public_longitude__lte=max_lng,
         )
 
     return queryset
@@ -475,7 +485,8 @@ class IssueMapView(generics.ListAPIView):
 
 
 HEATMAP_PRECISION_DEFAULT = 2
-HEATMAP_PRECISION_RANGE = (1, 3)
+# Never finer than the public location rounding (2 decimals, about 1 km).
+HEATMAP_PRECISION_RANGE = (1, PUBLIC_COORDINATE_DECIMALS)
 
 
 class IssueHeatmapView(APIView):
@@ -490,7 +501,7 @@ class IssueHeatmapView(APIView):
 
     @extend_schema(
         parameters=[
-            OpenApiParameter("precision", int, description="Decimal places, 1-3 (default 2)."),
+            OpenApiParameter("precision", int, description="Decimal places, 1-2 (default 2)."),
             OpenApiParameter("category", int),
             OpenApiParameter("status", str),
             OpenApiParameter("district", int),
