@@ -9602,3 +9602,84 @@ class IssueDetailUserStateTests(APITestCase):
             self.client.get(self.detail_url).status_code,
             status.HTTP_404_NOT_FOUND,
         )
+
+    def resolve_issue(self, days_ago=0):
+        self.issue.status = "Resolved"
+        self.issue.save(update_fields=["status"])
+        history = IssueStatusHistory.objects.create(
+            issue=self.issue,
+            previous_status="In Progress",
+            new_status="Resolved",
+            changed_by=self.other,
+        )
+        resolved_at = timezone.now() - timedelta(days=days_ago)
+        IssueStatusHistory.objects.filter(pk=history.pk).update(
+            created_at=resolved_at
+        )
+        return resolved_at
+
+    def test_open_issue_has_no_reopen_deadline(self):
+        data = self.get_detail(self.reporter)
+
+        self.assertIsNone(data["reopen_deadline"])
+        self.assertFalse(data["has_pending_reopen_request"])
+        self.assertFalse(data["has_given_feedback"])
+
+    def test_reporter_is_told_the_reopen_deadline_and_others_are_not(self):
+        resolved_at = self.resolve_issue(days_ago=2)
+
+        deadline = datetime.fromisoformat(
+            self.get_detail(self.reporter)["reopen_deadline"].replace(
+                "Z", "+00:00"
+            )
+        )
+        self.assertAlmostEqual(
+            deadline,
+            resolved_at + timedelta(days=7),
+            delta=timedelta(seconds=1),
+        )
+        self.assertIsNone(self.get_detail(self.other)["reopen_deadline"])
+        self.assertIsNone(self.get_detail(None)["reopen_deadline"])
+
+    def test_closed_issue_has_no_reopen_deadline(self):
+        self.resolve_issue(days_ago=10)
+        self.issue.status = "Closed"
+        self.issue.save(update_fields=["status"])
+
+        self.assertIsNone(self.get_detail(self.reporter)["reopen_deadline"])
+
+    def test_reporter_is_told_their_reopen_request_is_pending(self):
+        self.resolve_issue()
+        self.client.force_authenticate(user=self.reporter)
+        response = self.client.post(
+            reverse("issue-reopen-request", args=[self.issue.id]),
+            {"reason": "Still broken."},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        self.assertTrue(
+            self.get_detail(self.reporter)["has_pending_reopen_request"]
+        )
+        self.assertFalse(
+            self.get_detail(self.other)["has_pending_reopen_request"]
+        )
+
+        IssueReopenRequest.objects.update(status="Rejected")
+        self.assertFalse(
+            self.get_detail(self.reporter)["has_pending_reopen_request"]
+        )
+
+    def test_reporter_is_told_they_gave_feedback(self):
+        self.resolve_issue()
+        self.client.force_authenticate(user=self.reporter)
+        response = self.client.post(
+            reverse("issue-feedback", args=[self.issue.id]),
+            {"rating": 4, "comment": "Fixed well."},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        self.assertTrue(self.get_detail(self.reporter)["has_given_feedback"])
+        self.assertFalse(self.get_detail(self.other)["has_given_feedback"])
+
