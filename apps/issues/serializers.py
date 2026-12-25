@@ -454,22 +454,62 @@ def get_user_summary(user):
 
 class PublicIssueDetailSerializer(PublicIssueSerializer):
     """
-    Public issue details plus the requesting user's own vote, if any.
+    Public issue details plus the requesting user's own relationship to
+    it: their vote, whether they follow or flagged it, and whether they
+    reported it. These describe only the requesting user, so they reveal
+    nothing about anyone else; guests get null and false.
     """
     user_vote = serializers.SerializerMethodField()
+    is_subscribed = serializers.SerializerMethodField()
+    has_flagged = serializers.SerializerMethodField()
+    is_reporter = serializers.SerializerMethodField()
 
     class Meta(PublicIssueSerializer.Meta):
-        fields = PublicIssueSerializer.Meta.fields + ['user_vote']
+        fields = PublicIssueSerializer.Meta.fields + [
+            'user_vote',
+            'is_subscribed',
+            'has_flagged',
+            'is_reporter',
+        ]
 
-    def get_user_vote(self, obj) -> str | None:
+    def get_request_user(self):
         request = self.context.get('request')
 
         if request is None or not request.user.is_authenticated:
             return None
 
+        return request.user
+
+    def get_user_vote(self, obj) -> str | None:
+        user = self.get_request_user()
+
+        if user is None:
+            return None
+
         return obj.votes.filter(
-            user=request.user
+            user=user
         ).values_list('vote_type', flat=True).first()
+
+    def get_is_subscribed(self, obj) -> bool:
+        user = self.get_request_user()
+
+        return user is not None and IssueSubscription.objects.filter(
+            issue=obj,
+            user=user,
+        ).exists()
+
+    def get_has_flagged(self, obj) -> bool:
+        user = self.get_request_user()
+
+        return user is not None and IssueFlag.objects.filter(
+            issue=obj,
+            user=user,
+        ).exists()
+
+    def get_is_reporter(self, obj) -> bool:
+        user = self.get_request_user()
+
+        return user is not None and obj.user_id == user.id
 
 
 class IssueVoteSerializer(serializers.Serializer):
