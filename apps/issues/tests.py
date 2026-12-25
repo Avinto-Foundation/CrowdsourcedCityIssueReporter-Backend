@@ -9586,3 +9586,19 @@ class IssueDetailUserStateTests(APITestCase):
 
         self.client.delete(reverse("issue-unsubscribe", args=[self.issue.id]))
         self.assertFalse(self.client.get(self.detail_url).data["is_subscribed"])
+
+    def test_visible_issue_is_not_marked_hidden(self):
+        self.assertFalse(self.get_detail(None)["is_hidden"])
+
+    def test_reporter_is_told_their_issue_is_hidden(self):
+        self.issue.is_hidden = True
+        self.issue.save(update_fields=["is_hidden"])
+
+        self.assertTrue(self.get_detail(self.reporter)["is_hidden"])
+
+        # Everyone else still cannot see the issue at all.
+        self.client.force_authenticate(user=self.other)
+        self.assertEqual(
+            self.client.get(self.detail_url).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
