@@ -2286,10 +2286,11 @@ def build_resolution_stats(issues):
     open_issues = issues.exclude(status__in=Issue.RESOLVED_STATUSES)
     now = timezone.now()
 
-    def breakdown(id_field, name_fields):
+    def breakdown(id_field, name_fields, order_field=None):
+        extra = [order_field] if order_field else []
         groups = {
             row[id_field]: row
-            for row in issues.values(id_field, *name_fields).annotate(
+            for row in issues.values(id_field, *name_fields, *extra).annotate(
                 total=Count('id'),
                 resolved=Count('id', filter=resolved_filter),
             )
@@ -2318,7 +2319,11 @@ def build_resolution_stats(issues):
                 ),
             })
 
-        return sorted(results, key=lambda item: item[name_fields[0]] or '')
+        def sort_key(item):
+            order = groups[item['id']][order_field] if order_field else 0
+            return (order or 0, item[name_fields[0]] or '')
+
+        return sorted(results, key=sort_key)
 
     longest_waiting = [
         {
@@ -2354,6 +2359,7 @@ def build_resolution_stats(issues):
         'by_category': breakdown(
             'category_id',
             ['category__category_name_en', 'category__category_name_ne'],
+            order_field='category__display_order',
         ),
         'by_municipality': breakdown(
             'ward__municipality_id',
