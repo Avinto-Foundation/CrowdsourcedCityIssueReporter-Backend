@@ -270,6 +270,28 @@ class CategoryManagementTests(APITestCase):
             "Updated Road Damage",
         )
 
+    def test_superadmin_can_change_the_display_order(self):
+        self.client.force_authenticate(user=self.superadmin)
+
+        response = self.client.patch(
+            self.detail_url, {"display_order": 5}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.display_order, 5)
+
+    def test_district_admin_cannot_change_the_display_order(self):
+        self.client.force_authenticate(user=self.admin_user)
+
+        response = self.client.patch(
+            self.detail_url, {"display_order": 5}, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.category.refresh_from_db()
+        self.assertEqual(self.category.display_order, 0)
+
     def test_registered_user_cannot_update_category(self):
         self.client.force_authenticate(user=self.user)
 
@@ -349,8 +371,8 @@ class SeedCategoriesCommandTests(APITestCase):
     def test_adds_the_default_categories_in_english_and_nepali(self):
         output = self.seed()
 
-        self.assertIn("Created: 6", output)
-        self.assertEqual(Category.objects.count(), 6)
+        self.assertIn("Created: 7", output)
+        self.assertEqual(Category.objects.count(), 7)
 
         for category_data in DEFAULT_CATEGORIES:
             category = Category.objects.get(
@@ -367,6 +389,7 @@ class SeedCategoriesCommandTests(APITestCase):
             )),
             [
                 "Drainage and Sewage",
+                "Others",
                 "Public Infrastructure",
                 "Roads and Footpaths",
                 "Streetlights",
@@ -380,8 +403,8 @@ class SeedCategoriesCommandTests(APITestCase):
         output = self.seed()
 
         self.assertIn("Created: 0", output)
-        self.assertIn("Existing: 6", output)
-        self.assertEqual(Category.objects.count(), 6)
+        self.assertIn("Existing: 7", output)
+        self.assertEqual(Category.objects.count(), 7)
 
     def test_keeps_other_categories_and_administrator_changes(self):
         Category.objects.create(
@@ -400,9 +423,9 @@ class SeedCategoriesCommandTests(APITestCase):
 
         output = self.seed()
 
-        self.assertIn("Created: 5", output)
+        self.assertIn("Created: 6", output)
         self.assertIn("Existing: 1", output)
-        self.assertEqual(Category.objects.count(), 7)
+        self.assertEqual(Category.objects.count(), 8)
         self.assertTrue(
             Category.objects.filter(category_name_en="Road Damage").exists()
         )
@@ -418,7 +441,7 @@ class SeedCategoriesCommandTests(APITestCase):
         output = self.seed("--dry-run")
 
         self.assertIn("DRY RUN", output)
-        self.assertIn("Created: 6", output)
+        self.assertIn("Created: 7", output)
         self.assertEqual(Category.objects.count(), 0)
 
     def test_seeded_categories_are_listed_publicly(self):
@@ -427,4 +450,23 @@ class SeedCategoriesCommandTests(APITestCase):
         response = self.client.get(reverse("category-list-create"))
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["count"], 6)
+        self.assertEqual(response.data["count"], 7)
+
+    def test_others_is_listed_last(self):
+        self.seed()
+        # A category added later still comes before Others.
+        Category.objects.create(
+            category_name_en="Zoo and Parks",
+            category_name_ne="चिडियाखाना र पार्क",
+            description_en="Parks",
+            description_ne="पार्क",
+        )
+
+        response = self.client.get(reverse("category-list-create"))
+        names = [item["category_name_en"] for item in response.data["results"]]
+
+        self.assertEqual(names[-1], "Others")
+        self.assertEqual(names[:-1], sorted(names[:-1]))
+        others = response.data["results"][-1]
+        self.assertEqual(others["category_name_ne"], "अन्य")
+        self.assertEqual(others["display_order"], 100)

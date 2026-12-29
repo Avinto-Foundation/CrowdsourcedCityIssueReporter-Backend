@@ -13,6 +13,7 @@ class CategorySerializer(serializers.ModelSerializer):
             'description_en',
             'description_ne',
             'is_active',
+            'display_order',
             'created_at',
         ]
         read_only_fields = [

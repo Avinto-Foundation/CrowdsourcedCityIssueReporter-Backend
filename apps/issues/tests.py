@@ -8458,6 +8458,21 @@ class DashboardResolutionStatsTests(APITestCase):
         self.assertEqual(waste["resolution_rate"], 0.0)
         self.assertIsNone(waste["average_resolution_hours"])
 
+    def test_breakdown_by_category_follows_the_display_order(self):
+        def names():
+            return [
+                row["category__category_name_en"]
+                for row in self.get_resolution(self.district_admin)["by_category"]
+            ]
+
+        self.assertEqual(names(), ["Road Damage", "Waste"])
+
+        # A catch-all such as "Others" is given a high number to come last.
+        self.road.display_order = 100
+        self.road.save()
+
+        self.assertEqual(names(), ["Waste", "Road Damage"])
+
     def test_breakdown_by_municipality(self):
         rows = self.get_resolution(self.district_admin)["by_municipality"]
 

@@ -59,6 +59,14 @@ DEFAULT_CATEGORIES = [
             "पार्क, सार्वजनिक प्रतीक्षालय, सङ्केत चिन्ह र टोलका ढुङ्गेधारा।"
         ),
     },
+    {
+        # Listed last, after the specific categories.
+        "category_name_en": "Others",
+        "category_name_ne": "अन्य",
+        "description_en": "Problems that do not fit any other category.",
+        "description_ne": "अन्य कुनै प्रकारमा नपर्ने समस्याहरू।",
+        "display_order": 100,
+    },
 ]
 
 

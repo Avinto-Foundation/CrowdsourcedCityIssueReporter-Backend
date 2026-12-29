@@ -99,7 +99,7 @@ This loads the three districts, 21 municipalities and their wards, with English 
 python manage.py seed_categories            # add --dry-run to preview
 ```
 
-This adds the six default categories (Roads and Footpaths, Waste Management, Water Supply, Drainage and Sewage, Streetlights, Public Infrastructure) with English and Nepali names and descriptions. Categories that already exist are left unchanged, so it is safe to run again. Superadmins can add, edit or deactivate categories afterwards.
+This adds the seven default categories (Roads and Footpaths, Waste Management, Water Supply, Drainage and Sewage, Streetlights, Public Infrastructure, and Others) with English and Nepali names and descriptions. Categories are listed by `display_order`, then by English name; Others has `display_order` 100 so it comes last. Categories that already exist are left unchanged, so it is safe to run again. Superadmins can add, edit or deactivate categories afterwards.
 
 ### 9. Create the first Superadmin
 

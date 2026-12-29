@@ -14,7 +14,9 @@ class CategoryListCreateView(generics.ListCreateAPIView):
     serializer_class = CategorySerializer
 
     def get_queryset(self):
-        queryset = Category.objects.all().order_by('category_name_en')
+        queryset = Category.objects.all().order_by(
+            'display_order', 'category_name_en'
+        )
 
         user = self.request.user
 
